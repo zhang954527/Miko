@@ -12,7 +12,7 @@ import pathlib
 import urllib.error
 import urllib.request
 
-from config import expand_path, get_config, get_http_proxy
+from miko.config import expand_path, get_config, get_http_proxy
 
 LOG = logging.getLogger("personal-agent.llm")
 

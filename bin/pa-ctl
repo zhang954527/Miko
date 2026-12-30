@@ -14,7 +14,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from config import get_state_dir, get_wiki_root
+from miko.config import get_state_dir, get_wiki_root
 
 API_URL = os.environ.get("MIKO_API_URL", os.environ.get("PA_API_URL", "http://127.0.0.1:14500")).rstrip("/")
 STATE_DIR = get_state_dir()
@@ -150,8 +150,8 @@ def main():
     args = parser.parse_args()
 
     if args.cmd in ("passwd", "init"):
-        from auth import save_new_password
-        from config import get_config_path, save_config_patch
+        from miko.auth import save_new_password
+        from miko.config import get_config_path, save_config_patch
         if args.cmd == "init" and not get_config_path().is_file():
             save_config_patch({})
             print(f"Created config: {get_config_path()}")

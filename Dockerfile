@@ -16,4 +16,4 @@ ENV MIKO_LOCAL_WORKER=0
 EXPOSE 14500
 VOLUME ["/data"]
 
-CMD ["python3", "server.py", "--host", "0.0.0.0", "--port", "14500", "--no-local-worker"]
+CMD ["python3", "-m", "miko", "--host", "0.0.0.0", "--port", "14500", "--no-local-worker"]

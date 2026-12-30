@@ -22,11 +22,16 @@ import pathlib
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
-from config import get_home_dir, get_state_dir, get_wiki_archive_dir, get_wiki_root
+_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from miko.config import get_home_dir, get_state_dir, get_wiki_archive_dir, get_wiki_root
 
 LOG = logging.getLogger("personal-agent.memory-wiki")
 
@@ -811,7 +816,7 @@ class MemoryWikiManager:
     def build_curate_prompt(self, delta: dict) -> str:
         root = delta["wikiRoot"]
         next_wm = delta["nextWatermarkEpochSec"]
-        script = str(self.app_dir / "memory_wiki.py")
+        script = str(self.app_dir / "miko" / "memory_wiki.py")
         return (
             "你是 Miko 共同记忆（Compiled Wiki）单写者编纂员（Curator）。\n"
             f"当前记忆库根目录：`{root}`\n\n"
@@ -981,10 +986,10 @@ def _cli_main() -> int:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0 if res["ok"] else 1
 
-    from store import Store
+    from miko.store import Store
     sdir = pathlib.Path(args.state_dir).resolve()
     store = Store(sdir / "data" / "personal_agent.db", todo_md_path=sdir / "TODO.md")
-    mgr = MemoryWikiManager(store, sdir, pathlib.Path(__file__).resolve().parent)
+    mgr = MemoryWikiManager(store, sdir, _REPO_ROOT)
     if args.cmd == "scan":
         if args.root:
             delta = mgr.scan_delta()

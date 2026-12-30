@@ -17,8 +17,8 @@ import threading
 import time
 import uuid
 
-from config import get_lan_ip_hint
-from local_worker import LOCAL_NODE_ID, LocalWorker, is_local_node_id
+from miko.config import get_lan_ip_hint
+from miko.local_worker import LOCAL_NODE_ID, LocalWorker, is_local_node_id
 
 LOG = logging.getLogger("personal-agent.worker-hub")
 

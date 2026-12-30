@@ -10,11 +10,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from cli_registry import get_cli_profiles
-from config import get_config, set_cli_override
-from local_worker import LOCAL_NODE_ID, LocalWorker, is_local_node_id
-from store import Store
-from worker_hub import WorkerHub
+from miko.cli_registry import get_cli_profiles
+from miko.config import get_config, set_cli_override
+from miko.local_worker import LOCAL_NODE_ID, LocalWorker, is_local_node_id
+from miko.store import Store
+from miko.worker_hub import WorkerHub
 
 
 class TestOpenSourceReadiness(unittest.TestCase):

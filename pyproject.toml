@@ -19,7 +19,10 @@ Homepage = "https://github.com/zhang954527/Miko"
 Repository = "https://github.com/zhang954527/Miko"
 
 [project.scripts]
-miko-hub = "server:main"
+miko-hub = "miko.server:main"
+
+[tool.setuptools.packages.find]
+include = ["miko*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

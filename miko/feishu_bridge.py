@@ -4,7 +4,7 @@ import logging
 import os
 import subprocess
 
-from config import get_lark_bin, is_feishu_enabled
+from miko.config import get_lark_bin, is_feishu_enabled
 
 LOG = logging.getLogger("personal-agent.feishu")
 

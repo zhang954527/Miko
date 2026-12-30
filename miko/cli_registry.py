@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.request
 
-from config import expand_path, find_binary, get_config, get_home_dir
+from miko.config import expand_path, find_binary, get_config, get_home_dir
 
 LOG = logging.getLogger("personal-agent.models")
 REAL_HOME = get_home_dir()

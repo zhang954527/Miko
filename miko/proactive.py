@@ -22,8 +22,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
 
-from config import get_http_proxy
-from llm_provider import generate_text as llm_generate_text
+from miko.config import get_http_proxy
+from miko.llm_provider import generate_text as llm_generate_text
 
 LOG = logging.getLogger("personal-agent.radar")
 

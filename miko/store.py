@@ -12,14 +12,14 @@ import threading
 import time
 import uuid
 
-from cli_registry import (
+from miko.cli_registry import (
     CLI_PROFILES,
     default_model_for_cli,
     format_prefixed_title,
     normalize_cli_type,
     normalize_purpose,
 )
-from config import get_default_code_dir, get_home_dir
+from miko.config import get_default_code_dir, get_home_dir
 
 DEFAULT_HOME = str(get_home_dir())
 MAIN_CONV_ID = "main-agent"

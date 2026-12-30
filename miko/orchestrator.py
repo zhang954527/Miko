@@ -11,9 +11,9 @@ import pathlib
 import threading
 import time
 
-from cli_registry import CLI_PROFILES, normalize_cli_type, normalize_purpose
-from config import get_wiki_root, is_home_or_generic_cwd
-from store import MAIN_CONV_ID
+from miko.cli_registry import CLI_PROFILES, normalize_cli_type, normalize_purpose
+from miko.config import get_wiki_root, is_home_or_generic_cwd
+from miko.store import MAIN_CONV_ID
 
 LOG = logging.getLogger("personal-agent.orchestrator")
 WIKI_ROOT = get_wiki_root()
@@ -460,7 +460,7 @@ class Orchestrator:
         """Automatically perceive worker session completion, sync TODO, and report back to Main Agent."""
         if self.frontdesk is not None and self.frontdesk.on_job_completed(conv, saved_msg, err_msg, elapsed):
             return
-        from dot_frontdesk import extract_tldr, is_long_task_report
+        from miko.dot_frontdesk import extract_tldr, is_long_task_report
 
         cli_prof = self._resolve_cli_profile(conv["cli_type"])
         summary_text = ""

@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 
-from cli_registry import (
+from miko.cli_registry import (
     CLI_PROFILES,
     format_prefixed_title,
     get_cli_profiles,
@@ -29,8 +29,8 @@ from cli_registry import (
     parse_remote_cli_type,
     update_acp_catalog_from_config_options,
 )
-from config import find_binary, get_home_dir, get_tmp_dir
-from history_sync import clean_user_message_text, is_native_session_running
+from miko.config import find_binary, get_home_dir, get_tmp_dir
+from miko.history_sync import clean_user_message_text, is_native_session_running
 
 LOG = logging.getLogger("personal-agent.engines")
 

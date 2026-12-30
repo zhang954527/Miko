@@ -1,13 +1,13 @@
 <div align="center">
-  <img src="static/logo-mochi.png" alt="Miko" width="92" />
+  <img src="../static/logo-mochi.png" alt="Miko" width="92" />
   <h1>Miko</h1>
   <p><strong>항상 대기하며 기다림 없는 개인 올라운드 AI 에이전트 —— 여러 기기의 네이티브 AI CLI를 하나로 오케스트레이션</strong></p>
   <p>
-    <a href="README.md">English</a> ·
+    <a href="../README.md">English</a> ·
     <a href="README.zh-CN.md">简体中文</a> ·
     <a href="README.ja.md">日本語</a> ·
     <strong>한국어</strong> ·
-    <a href="worker/README.md">Worker 가이드</a>
+    <a href="../worker/README.md">Worker 가이드</a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Python-3.9+-3776ab?logo=python&logoColor=white" alt="Python 3.9+" />
@@ -22,19 +22,19 @@
 ## 화면 미리보기
 
 <p align="center">
-  <img src="docs/assets/miko-hero-desktop.png" alt="Miko 데스크톱 라이트 테마 — 전이중 메인 채팅, 작업 수신함 및 프로액티브 레이더" width="100%" />
+  <img src="assets/miko-hero-desktop.png" alt="Miko 데스크톱 라이트 테마 — 전이중 메인 채팅, 작업 수신함 및 프로액티브 레이더" width="100%" />
   <br />
   <em>데스크톱 라이트 테마 · 전이중 메인 채팅 + 백그라운드 결과 카드 + 플로팅 수신함 + 프로액티브 레이더</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/miko-dark-workbench.png" alt="Miko 데스크톱 다크 테마 — 네이티브 CLI 코딩 세션 및 파일·코드 워크벤치" width="100%" />
+  <img src="assets/miko-dark-workbench.png" alt="Miko 데스크톱 다크 테마 — 네이티브 CLI 코딩 세션 및 파일·코드 워크벤치" width="100%" />
   <br />
   <em>데스크톱 다크 테마 · 네이티브 CLI 코딩 세션 + 우측 멀티탭 파일 트리 및 코드 뷰어 워크벤치</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/miko-mobile-pwa.png" alt="Miko 모바일 PWA — 다크 테마 채팅 및 크림 테마 멀티 CLI 드로어" width="100%" />
+  <img src="assets/miko-mobile-pwa.png" alt="Miko 모바일 PWA — 다크 테마 채팅 및 크림 테마 멀티 CLI 드로어" width="100%" />
   <br />
   <em>모바일 PWA (60fps) · 다크 테마 전이중 채팅 &amp; 크림 테마 멀티 CLI 세션 드로어</em>
 </p>
@@ -46,7 +46,7 @@
 기존 AI 코딩 도구는 에이전트가 응답을 마칠 때까지 입력창이 막혀 **기다려야 하는 문제**가 있습니다. **Miko는 '즉각 대화(System-1)'와 '비동기 병렬 실행(System-2)'을 완전히 분리한 전이중 듀얼 루프 아키텍처로 흐름이 끊기지 않는 경험을 제공합니다.**
 
 <p align="center">
-  <img src="docs/assets/miko-dual-loop-architecture.svg" alt="Miko Full-Duplex Dual-Loop Architecture" width="100%" />
+  <img src="assets/miko-dual-loop-architecture.svg" alt="Miko Full-Duplex Dual-Loop Architecture" width="100%" />
 </p>
 
 ### 실시간 대화 및 5-레인 인텐트 라우팅 메커니즘
@@ -109,10 +109,10 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Miko Hub 실행 (기본 주소: http://127.0.0.1:14500)
-python3 server.py
+python3 -m miko
 ```
 
-브라우저에서 `http://127.0.0.1:14500`에 접속하면 첫 실행 시 **초기 비밀번호 설정 화면**이 나타나며 바로 시작할 수 있습니다. MacBook이나 원격 서버를 Worker 노드로 연결하는 방법은 [worker/README.md](worker/README.md)를 참고하세요.
+브라우저에서 `http://127.0.0.1:14500`에 접속하면 첫 실행 시 **초기 비밀번호 설정 화면**이 나타나며 바로 시작할 수 있습니다. MacBook이나 원격 서버를 Worker 노드로 연결하는 방법은 [worker/README.md](../worker/README.md)를 참고하세요.
 
 ---
 
@@ -124,4 +124,4 @@ python3 server.py
 
 ## 라이선스
 
-[MIT License](LICENSE)
+[MIT License](../LICENSE)

@@ -1,13 +1,13 @@
 <div align="center">
-  <img src="static/logo-mochi.png" alt="Miko" width="92" />
+  <img src="../static/logo-mochi.png" alt="Miko" width="92" />
   <h1>Miko</h1>
   <p><strong>随时在线、全双工无需等待的个人全能 AI Agent —— 统一调动多台机器上的原生 AI CLI</strong></p>
   <p>
-    <a href="README.md">English</a> ·
+    <a href="../README.md">English</a> ·
     <strong>简体中文</strong> ·
     <a href="README.ja.md">日本語</a> ·
     <a href="README.ko.md">한국어</a> ·
-    <a href="worker/README.md">Worker 节点文档</a>
+    <a href="../worker/README.md">Worker 节点文档</a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Python-3.9+-3776ab?logo=python&logoColor=white" alt="Python 3.9+" />
@@ -22,19 +22,19 @@
 ## 界面预览
 
 <p align="center">
-  <img src="docs/assets/miko-hero-desktop.png" alt="Miko 桌面浅色主题 — 全双工主对话、任务收件箱与主动情报雷达" width="100%" />
+  <img src="assets/miko-hero-desktop.png" alt="Miko 桌面浅色主题 — 全双工主对话、任务收件箱与主动情报雷达" width="100%" />
   <br />
   <em>桌面端浅色主题 · 全双工极速对话 + 后台任务摘要卡片 + 悬浮收件箱 + 右侧主动情报雷达</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/miko-dark-workbench.png" alt="Miko 桌面深色主题 — 原生 CLI 编程会话与右侧分栏文件代码浏览器" width="100%" />
+  <img src="assets/miko-dark-workbench.png" alt="Miko 桌面深色主题 — 原生 CLI 编程会话与右侧分栏文件代码浏览器" width="100%" />
   <br />
   <em>桌面端深色主题 · 原生 CLI 编程会话（自动 Git 分支隔离）+ 右侧多标签文件树与代码预览工作台</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/miko-mobile-pwa.png" alt="Miko 手机端 PWA — 深色对话流与米黄主题多 CLI 会话抽屉" width="100%" />
+  <img src="assets/miko-mobile-pwa.png" alt="Miko 手机端 PWA — 深色对话流与米黄主题多 CLI 会话抽屉" width="100%" />
   <br />
   <em>手机端 60fps PWA · 深色全双工主对话 + 米黄主题多 CLI 会话侧滑抽屉</em>
 </p>
@@ -46,7 +46,7 @@
 大多数 AI 工具在你发完一句话后就会**卡住输入框让你干等**。**Miko 将「极速实时对话」与「深度异步执行」彻底解耦，通过全双工双循环架构实现永不阻塞的交互体验：**
 
 <p align="center">
-  <img src="docs/assets/miko-dual-loop-architecture.svg" alt="Miko 全双工双循环架构原理图" width="100%" />
+  <img src="assets/miko-dual-loop-architecture.svg" alt="Miko 全双工双循环架构原理图" width="100%" />
 </p>
 
 ### 实时对话与分流机制
@@ -117,14 +117,32 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # 启动 Hub（默认监听 http://127.0.0.1:14500）
-python3 server.py
+python3 -m miko
 ```
 
 浏览器打开 `http://127.0.0.1:14500`，首次访问会直接弹出**初始化口令页面**，设置完成即可进入工作台（也可在终端执行 `./bin/pa-ctl passwd`）。
 
-> **纯云端 / 无本地 CLI 模式**：`python3 server.py --host 0.0.0.0 --port 14500 --no-local-worker`
+> **纯云端 / 无本地 CLI 模式**：`python3 -m miko --host 0.0.0.0 --port 14500 --no-local-worker`
 
-若需接入 MacBook 或其他机器作为远端 Worker 节点，详见 [worker/README.md](worker/README.md)。
+若需接入 MacBook 或其他机器作为远端 Worker 节点，详见 [worker/README.md](../worker/README.md)。
+
+---
+
+## 目录结构
+
+```text
+Miko/
+├── miko/                 # 核心后端 Python 包（双循环前台、编排器、SQLite 存储、Worker Hub）
+├── static/               # 零构建 Web / PWA 前端（60fps 动效、8 种语言、3 套主题）
+├── worker/               # 零依赖远端 Worker 节点（pa_worker.py）与部署说明
+├── bin/                  # 本地控制 CLI（pa-ctl）与共享记忆 Hook
+├── docs/                 # 多语言文档、架构原理图与界面预览截图
+├── tests/                # 自动化测试套件
+├── Dockerfile            # 云端 / 无本地 CLI Hub 容器构建文件
+├── docker-compose.yml    # 一键容器编排配置
+├── pyproject.toml        # Python 打包配置与 miko-hub 入口
+└── server.py             # 兼容启动入口（支持 python3 -m miko 或 python3 server.py）
+```
 
 ---
 
@@ -136,4 +154,4 @@ python3 server.py
 
 ## 开源协议
 
-[MIT License](LICENSE)
+[MIT License](../LICENSE)

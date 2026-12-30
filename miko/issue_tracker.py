@@ -26,7 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from dot_frontdesk import infer_todo_workspace
+from miko.dot_frontdesk import infer_todo_workspace
 
 LOG = logging.getLogger("personal-agent.issues")
 

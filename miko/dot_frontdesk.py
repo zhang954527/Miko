@@ -24,8 +24,8 @@ import threading
 import time
 import uuid
 
-from cli_registry import CLI_PROFILES, is_remote_cli_type, normalize_cli_type, normalize_purpose
-from config import (
+from miko.cli_registry import CLI_PROFILES, is_remote_cli_type, normalize_cli_type, normalize_purpose
+from miko.config import (
     friendly_path,
     get_default_code_dir,
     get_home_dir,
@@ -35,7 +35,7 @@ from config import (
     get_workspace_roots,
     is_home_or_generic_cwd,
 )
-from store import MAIN_CONV_ID
+from miko.store import MAIN_CONV_ID
 
 LOG = logging.getLogger("personal-agent.frontdesk")
 

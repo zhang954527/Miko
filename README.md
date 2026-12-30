@@ -4,9 +4,9 @@
   <p><strong>Your Always-On, Full-Duplex Personal AI Agent — Orchestrating Native CLIs Across All Your Machines</strong></p>
   <p>
     <strong>English</strong> ·
-    <a href="README.zh-CN.md">简体中文</a> ·
-    <a href="README.ja.md">日本語</a> ·
-    <a href="README.ko.md">한국어</a> ·
+    <a href="docs/README.zh-CN.md">简体中文</a> ·
+    <a href="docs/README.ja.md">日本語</a> ·
+    <a href="docs/README.ko.md">한국어</a> ·
     <a href="worker/README.md">Worker Guide</a>
   </p>
   <p>
@@ -119,14 +119,14 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Start Miko Hub (default: http://127.0.0.1:14500)
-python3 server.py
+python3 -m miko
 ```
 
 Open `http://127.0.0.1:14500` in your browser — on first launch, the **built-in setup screen** lets you create your passphrase right away (or run `./bin/pa-ctl passwd` from the terminal).
 
 > **Pure Cloud / Headless Hub Mode** (no local CLIs on the Hub host):
 > ```bash
-> python3 server.py --host 0.0.0.0 --port 14500 --no-local-worker
+> python3 -m miko --host 0.0.0.0 --port 14500 --no-local-worker
 > ```
 
 ### 3. Docker Quick Start
@@ -159,6 +159,24 @@ Copy `config.example.json` to `~/.local/share/miko/config.json` (or set `MIKO_CO
 - **Universal LLM Provider** (for Radar deep summaries & auxiliary tasks): automatically picks up `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `OLLAMA_HOST`, or configure `llm_provider` in `config.json`.
 - **Custom / Proxy CLI Profiles**: declare any custom endpoint in `cli_profiles` with `"is_official": false` — Miko automatically assigns the sapphire-blue unofficial logo variant, and you can further customize any CLI's logo image or monochrome color in **Settings → Appearance & Logos**.
 - **Optional Integrations**: GitHub / GitLab / Linear / Jira issues, Shared Compiled Wiki memory, and optional Feishu sync only appear when configured/available.
+
+---
+
+## Project Structure
+
+```text
+Miko/
+├── miko/                 # Core Python Hub package (dual-loop frontdesk, orchestrator, SQLite store, worker hub)
+├── static/               # Zero-build Web / PWA frontend (60fps UI, 8 languages, 3 themes)
+├── worker/               # Zero-dependency remote worker agent (`pa_worker.py`) & setup guide
+├── bin/                  # Local control CLI (`pa-ctl`) & shared memory hooks
+├── docs/                 # Multi-language READMEs, architecture diagrams & screenshots
+├── tests/                # Automated test suite
+├── Dockerfile            # Container image for cloud/headless Hub deployment
+├── docker-compose.yml    # Ready-to-run Docker Compose stack
+├── pyproject.toml        # Python packaging & `miko-hub` entrypoint
+└── server.py             # Compatibility launcher (`python3 -m miko` or `python3 server.py`)
+```
 
 ---
 

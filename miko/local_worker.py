@@ -19,8 +19,8 @@ import socket
 import subprocess
 import time
 
-from cli_registry import get_active_cli_order
-from config import (
+from miko.cli_registry import get_active_cli_order
+from miko.config import (
     expand_path,
     find_binary,
     get_home_dir,

@@ -20,8 +20,8 @@ import threading
 import time
 import uuid
 
-from config import get_worktree_base_dir, get_worktree_branch_prefix
-from store import invalidate_git_meta_cache
+from miko.config import get_worktree_base_dir, get_worktree_branch_prefix
+from miko.store import invalidate_git_meta_cache
 
 LOG = logging.getLogger("personal-agent.worktree")
 

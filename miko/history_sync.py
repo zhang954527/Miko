@@ -16,7 +16,7 @@ import sqlite3
 import time
 import urllib.parse
 
-from config import get_default_code_dir, get_home_dir, get_project_aliases, is_home_or_generic_cwd
+from miko.config import get_default_code_dir, get_home_dir, get_project_aliases, is_home_or_generic_cwd
 
 LOG = logging.getLogger("personal-agent.history_sync")
 REAL_HOME = get_home_dir()
@@ -307,7 +307,7 @@ def list_native_projects():
             LOG.warning("Failed listing %s projects: %s", cli_type, exc)
 
     # Also ensure the current Miko repo directory is surfaced cleanly if present
-    app_dir = pathlib.Path(__file__).resolve().parent
+    app_dir = pathlib.Path(__file__).resolve().parent.parent
     if app_dir.is_dir():
         _add(app_dir.name, str(app_dir), "local")
 
