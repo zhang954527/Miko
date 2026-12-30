@@ -1,7 +1,7 @@
 <div align="center">
   <img src="../static/logo-mochi.png" alt="Miko" width="92" />
   <h1>Miko</h1>
-  <p><strong>常時稼働・待ち時間ゼロのパーソナル万能 AI エージェント —— 複数マシン上のネイティブ AI CLI を統合オーケストレーション</strong></p>
+  <p><strong>AI エージェントをもう待たない。Antigravity・Codex・Claude Code を統合するパーソナルエージェント —— リアルタイム対話・並列バックグラウンド実行・スマホ対応。</strong></p>
   <p>
     <a href="../README.md">English</a> ·
     <a href="README.zh-CN.md">简体中文</a> ·

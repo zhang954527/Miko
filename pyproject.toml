@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miko-studio"
-version = "0.5.0"
-description = "Always-on, full-duplex personal AI agent orchestrating native CLIs across local and remote machines"
+version = "0.1.0"
+description = "Never wait on an AI agent again. One personal agent for Antigravity, Codex & Claude Code - real-time chat, background tasks & phone access."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"

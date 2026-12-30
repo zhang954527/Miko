@@ -1,7 +1,7 @@
 <div align="center">
   <img src="../static/logo-mochi.png" alt="Miko" width="92" />
   <h1>Miko</h1>
-  <p><strong>항상 대기하며 기다림 없는 개인 올라운드 AI 에이전트 —— 여러 기기의 네이티브 AI CLI를 하나로 오케스트레이션</strong></p>
+  <p><strong>더 이상 AI 에이전트를 기다리지 마세요. Antigravity·Codex·Claude Code를 하나로 통합한 개인 에이전트 — 실시간 대화, 백그라운드 병렬 작업, 모바일 접근.</strong></p>
   <p>
     <a href="../README.md">English</a> ·
     <a href="README.zh-CN.md">简体中文</a> ·

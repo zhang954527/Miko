@@ -1,7 +1,7 @@
 <div align="center">
   <img src="../static/logo-mochi.png" alt="Miko" width="92" />
   <h1>Miko</h1>
-  <p><strong>随时在线、全双工无需等待的个人全能 AI Agent —— 统一调动多台机器上的原生 AI CLI</strong></p>
+  <p><strong>从此告别干等 AI Agent —— 一个统一驱动 Antigravity、Codex 与 Claude Code 的个人全能助手：实时对话、后台并行任务、手机随时掌控。</strong></p>
   <p>
     <a href="../README.md">English</a> ·
     <strong>简体中文</strong> ·

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="static/logo-mochi.png" alt="Miko" width="92" />
   <h1>Miko</h1>
-  <p><strong>Your Always-On, Full-Duplex Personal AI Agent — Orchestrating Native CLIs Across All Your Machines</strong></p>
+  <p><strong>Never wait on an AI agent again. One personal agent for Antigravity, Codex &amp; Claude Code - real-time chat, background tasks &amp; phone access.</strong></p>
   <p>
     <strong>English</strong> ·
     <a href="docs/README.zh-CN.md">简体中文</a> ·
