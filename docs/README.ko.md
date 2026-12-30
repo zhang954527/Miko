@@ -22,19 +22,19 @@
 ## 화면 미리보기
 
 <p align="center">
-  <img src="assets/miko-hero-desktop.png" alt="Miko 데스크톱 라이트 테마 — 전이중 메인 채팅, 작업 수신함 및 프로액티브 레이더" width="100%" />
+  <img src="assets/ko/miko-hero-desktop.png" alt="Miko 데스크톱 라이트 테마 — 전이중 메인 채팅, 작업 수신함 및 프로액티브 레이더" width="100%" />
   <br />
   <em>데스크톱 라이트 테마 · 전이중 메인 채팅 + 백그라운드 결과 카드 + 플로팅 수신함 + 프로액티브 레이더</em>
 </p>
 
 <p align="center">
-  <img src="assets/miko-dark-workbench.png" alt="Miko 데스크톱 다크 테마 — 네이티브 CLI 코딩 세션 및 파일·코드 워크벤치" width="100%" />
+  <img src="assets/ko/miko-dark-workbench.png" alt="Miko 데스크톱 다크 테마 — 네이티브 CLI 코딩 세션 및 파일·코드 워크벤치" width="100%" />
   <br />
   <em>데스크톱 다크 테마 · 네이티브 CLI 코딩 세션 + 우측 멀티탭 파일 트리 및 코드 뷰어 워크벤치</em>
 </p>
 
 <p align="center">
-  <img src="assets/miko-mobile-pwa.png" alt="Miko 모바일 PWA — 다크 테마 채팅 및 크림 테마 멀티 CLI 드로어" width="100%" />
+  <img src="assets/ko/miko-mobile-pwa.png" alt="Miko 모바일 PWA — 다크 테마 채팅 및 크림 테마 멀티 CLI 드로어" width="100%" />
   <br />
   <em>모바일 PWA (60fps) · 다크 테마 전이중 채팅 &amp; 크림 테마 멀티 CLI 세션 드로어</em>
 </p>

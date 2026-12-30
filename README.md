@@ -22,19 +22,19 @@
 ## Interface Preview
 
 <p align="center">
-  <img src="docs/assets/miko-hero-desktop.png" alt="Miko Desktop Light — Full-Duplex Chat, Task Inbox & Proactive Radar" width="100%" />
+  <img src="docs/assets/en/miko-hero-desktop.png" alt="Miko Desktop Light — Full-Duplex Chat, Task Inbox & Proactive Radar" width="100%" />
   <br />
   <em>Full-Duplex Main Chat (Light Theme) · Instant System-1 reply + structured background task result cards + docked Task Inbox + Proactive Radar</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/miko-dark-workbench.png" alt="Miko Desktop Dark — Native CLI Coding Session & Split Files Workbench" width="100%" />
+  <img src="docs/assets/en/miko-dark-workbench.png" alt="Miko Desktop Dark — Native CLI Coding Session & Split Files Workbench" width="100%" />
   <br />
   <em>Native CLI Coding Session (Dark Theme) · Isolated Git branch + integrated multi-tab Files &amp; Code Workbench</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/miko-mobile-pwa.png" alt="Miko Mobile PWA — Dark Theme Chat & Warm Cream Multi-CLI Drawer" width="100%" />
+  <img src="docs/assets/en/miko-mobile-pwa.png" alt="Miko Mobile PWA — Dark Theme Chat & Warm Cream Multi-CLI Drawer" width="100%" />
   <br />
   <em>Mobile PWA (60fps) · Dark Theme full-duplex chat &amp; Warm Cream multi-CLI session drawer</em>
 </p>

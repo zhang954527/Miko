@@ -22,19 +22,19 @@
 ## 画面プレビュー
 
 <p align="center">
-  <img src="assets/miko-hero-desktop.png" alt="Miko デスクトップ・ライトテーマ — 全二重チャット・受信箱・プロアクティブレーダー" width="100%" />
+  <img src="assets/ja/miko-hero-desktop.png" alt="Miko デスクトップ・ライトテーマ — 全二重チャット・受信箱・プロアクティブレーダー" width="100%" />
   <br />
   <em>デスクトップ・ライトテーマ · 全二重メインチャット + バックグラウンド完了カード + タスク受信箱 + プロアクティブ・レーダー</em>
 </p>
 
 <p align="center">
-  <img src="assets/miko-dark-workbench.png" alt="Miko デスクトップ・ダークテーマ — ネイティブ CLI セッションとコードワークベンチ" width="100%" />
+  <img src="assets/ja/miko-dark-workbench.png" alt="Miko デスクトップ・ダークテーマ — ネイティブ CLI セッションとコードワークベンチ" width="100%" />
   <br />
   <em>デスクトップ・ダークテーマ · ネイティブ CLI コーディングセッション + 右側マルチタブ・ファイル＆コードビューア</em>
 </p>
 
 <p align="center">
-  <img src="assets/miko-mobile-pwa.png" alt="Miko モバイル PWA — ダークチャットとクリームテーマのサイドバー" width="100%" />
+  <img src="assets/ja/miko-mobile-pwa.png" alt="Miko モバイル PWA — ダークチャットとクリームテーマのサイドバー" width="100%" />
   <br />
   <em>モバイル PWA（60fps）· ダークテーマの全二重チャット ＆ クリームテーマのマルチ CLI ドロワー</em>
 </p>

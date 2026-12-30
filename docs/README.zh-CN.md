@@ -22,19 +22,19 @@
 ## 界面预览
 
 <p align="center">
-  <img src="assets/miko-hero-desktop.png" alt="Miko 桌面浅色主题 — 全双工主对话、任务收件箱与主动情报雷达" width="100%" />
+  <img src="assets/zh-CN/miko-hero-desktop.png" alt="Miko 桌面浅色主题 — 全双工主对话、任务收件箱与主动情报雷达" width="100%" />
   <br />
   <em>桌面端浅色主题 · 全双工极速对话 + 后台任务摘要卡片 + 悬浮收件箱 + 右侧主动情报雷达</em>
 </p>
 
 <p align="center">
-  <img src="assets/miko-dark-workbench.png" alt="Miko 桌面深色主题 — 原生 CLI 编程会话与右侧分栏文件代码浏览器" width="100%" />
+  <img src="assets/zh-CN/miko-dark-workbench.png" alt="Miko 桌面深色主题 — 原生 CLI 编程会话与右侧分栏文件代码浏览器" width="100%" />
   <br />
   <em>桌面端深色主题 · 原生 CLI 编程会话（自动 Git 分支隔离）+ 右侧多标签文件树与代码预览工作台</em>
 </p>
 
 <p align="center">
-  <img src="assets/miko-mobile-pwa.png" alt="Miko 手机端 PWA — 深色对话流与米黄主题多 CLI 会话抽屉" width="100%" />
+  <img src="assets/zh-CN/miko-mobile-pwa.png" alt="Miko 手机端 PWA — 深色对话流与米黄主题多 CLI 会话抽屉" width="100%" />
   <br />
   <em>手机端 60fps PWA · 深色全双工主对话 + 米黄主题多 CLI 会话侧滑抽屉</em>
 </p>

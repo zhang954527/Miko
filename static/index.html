@@ -67,9 +67,9 @@
               <div class="main-agent-sub" data-i18n="brand.sub">个人全能助手 · 随时主动发言</div>
             </div>
           </div>
-          <button type="button" id="btn-compact-new-session" class="compact-new-btn" title="新建 Session">
+          <button type="button" id="btn-compact-new-session" class="compact-new-btn" title="New Session">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-            <span>新建</span>
+            <span data-i18n="sidebar.compact_new">新建</span>
           </button>
         </div>
 
@@ -419,7 +419,7 @@
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
                 </button>
                 <button id="btn-cli-model-trigger" class="model-trigger" title="切换当前对话的 CLI 引擎、模型与思考强度">
-                  <span id="trigger-role-tag" class="mt-role-tag hidden">对话</span>
+                  <span id="trigger-role-tag" class="mt-role-tag hidden" data-i18n="composer.role.chat">对话</span>
                   <span id="trigger-cli-logo" class="trigger-cli-logo"></span>
                   <span id="trigger-cli-name" class="mt-cli">Agy</span>
                   <span class="mt-dot">·</span>
@@ -429,7 +429,7 @@
                 </button>
                 <span id="composer-trigger-sep" class="composer-trigger-sep" aria-hidden="true"></span>
                 <button id="btn-dispatch-model-trigger" class="model-trigger dispatch-trigger hidden" title="设置主 Agent 派发后台任务与子 Session 时默认使用的 CLI、模型与思考强度">
-                  <span class="mt-role-tag dispatch">派发</span>
+                  <span class="mt-role-tag dispatch" data-i18n="composer.role.dispatch">派发</span>
                   <span id="disp-trigger-cli-logo" class="trigger-cli-logo"></span>
                   <span id="disp-trigger-cli-name" class="mt-cli">Agy</span>
                   <span class="mt-dot">·</span>
@@ -442,11 +442,11 @@
                 <div id="composer-run-mode" class="composer-run-mode hidden" role="group" aria-label="运行中发送模式">
                   <button type="button" class="run-mode-btn active" data-mode="queue" title="排队发送：等待当前任务结束后按顺序自动执行">
                     <svg class="run-mode-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h12"/><path d="M4 18h8"/></svg>
-                    <span>排队</span>
+                    <span data-i18n="composer.mode.queue">排队</span>
                   </button>
                   <button type="button" class="run-mode-btn" data-mode="immediate" title="直接插入：立即中断当前执行并马上发送">
                     <svg class="run-mode-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>
-                    <span>插入</span>
+                    <span data-i18n="composer.mode.immediate">插入</span>
                   </button>
                 </div>
                 <button id="btn-stop" class="stop-btn hidden" title="停止当前执行" aria-label="停止当前执行">
@@ -715,35 +715,35 @@
         <!-- TAB: PROACTIVE RADAR -->
         <div id="panel-radar" class="panel-body hidden">
           <div class="panel-toolbar">
-            <span class="toolbar-label">主动追踪 · 论文 / 开源 / 问题进展</span>
-            <button id="btn-radar-run-now" class="small-btn active">📡 立即巡检</button>
+            <span class="toolbar-label" data-i18n="radar.toolbar">主动追踪 · 论文 / 开源 / 问题进展</span>
+            <button id="btn-radar-run-now" class="small-btn active">📡 <span data-i18n="radar.run_now">立即巡检</span></button>
           </div>
           <form id="radar-add-form" class="inline-form">
-            <input id="radar-topic" type="text" placeholder="追踪主题（例如：Claude Code / DeepSeek 开源进展）" required />
-            <input id="radar-query" type="text" placeholder="检索关键词（英文效果更佳，留空默认使用主题）" />
+            <input id="radar-topic" type="text" data-i18n-placeholder="radar.topic_placeholder" placeholder="追踪主题（例如：Claude Code / DeepSeek 开源进展）" required />
+            <input id="radar-query" type="text" data-i18n-placeholder="radar.query_placeholder" placeholder="检索关键词（英文效果更佳，留空默认使用主题）" />
             <div class="inline-form-row">
               <select id="radar-kind" style="flex:1;min-width:0;">
-                <option value="arxiv">arXiv 论文</option>
-                <option value="github">GitHub 开源</option>
-                <option value="hn">Hacker News</option>
-                <option value="question">未完结问题追踪</option>
+                <option value="arxiv" data-i18n="radar.kind.arxiv">arXiv 论文</option>
+                <option value="github" data-i18n="radar.kind.github">GitHub 开源</option>
+                <option value="hn" data-i18n="radar.kind.hn">Hacker News</option>
+                <option value="question" data-i18n="radar.kind.question">未完结问题追踪</option>
               </select>
               <select id="radar-interval" style="flex:1;min-width:0;" title="自动巡检与推送频率">
-                <option value="30">每 30 分钟</option>
-                <option value="60">每 1 小时</option>
-                <option value="120" selected>每 2 小时</option>
-                <option value="180">每 3 小时</option>
-                <option value="360">每 6 小时</option>
-                <option value="720">每 12 小时</option>
-                <option value="1440">每 24 小时</option>
+                <option value="30" data-i18n="radar.interval.m30">每 30 分钟</option>
+                <option value="60" data-i18n="radar.interval.h1">每 1 小时</option>
+                <option value="120" selected data-i18n="radar.interval.h2">每 2 小时</option>
+                <option value="180" data-i18n="radar.interval.h3">每 3 小时</option>
+                <option value="360" data-i18n="radar.interval.h6">每 6 小时</option>
+                <option value="720" data-i18n="radar.interval.h12">每 12 小时</option>
+                <option value="1440" data-i18n="radar.interval.h24">每 24 小时</option>
               </select>
-              <button type="submit" class="primary-btn small" style="flex-shrink:0;">+ 订阅</button>
+              <button type="submit" class="primary-btn small" style="flex-shrink:0;" data-i18n="radar.subscribe">+ 订阅</button>
             </div>
           </form>
           <div class="panel-scroll">
-            <div class="sub-heading">订阅规则</div>
+            <div class="sub-heading" data-i18n="radar.rules_heading">订阅规则</div>
             <div id="radar-watches-list" class="card-stack"></div>
-            <div class="sub-heading" style="margin-top:14px;">最近主动发现</div>
+            <div class="sub-heading" style="margin-top:14px;" data-i18n="radar.recent_heading">最近主动发现</div>
             <div id="radar-recent-list" class="card-stack"></div>
           </div>
         </div>

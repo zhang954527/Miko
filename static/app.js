@@ -251,7 +251,10 @@
   function formatRelTime(ts) {
     if (!ts) return '';
     const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-    if (diff < 60) return '刚刚';
+    if (diff < 60) {
+      const l = window.MikoI18n ? window.MikoI18n.getLang() : 'en';
+      return l === 'zh-CN' ? '刚刚' : (l === 'ja' ? 'たった今' : (l === 'ko' ? '방금' : 'now'));
+    }
     if (diff < 3600) return `${Math.floor(diff / 60)}m`;
     if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
     return `${Math.floor(diff / 86400)}d`;
@@ -1899,6 +1902,29 @@
     pop.style.top = `${Math.round(top)}px`;
   }
 
+  function _t(key, fallback) {
+    return window.MikoI18n ? window.MikoI18n.t(key, fallback) : (fallback !== undefined ? fallback : key);
+  }
+  function _tf(key, vars, fallback) {
+    return window.MikoI18n ? window.MikoI18n.tf(key, vars, fallback) : (fallback !== undefined ? fallback : key);
+  }
+  function translateGroupDisplayName(gName) {
+    const s = String(gName || '').trim();
+    if (s === '今天') return _t('sidebar.time.today', s);
+    if (s === '昨天') return _t('sidebar.time.yesterday', s);
+    if (s === '近 3 天') return _t('sidebar.time.recent3d', s);
+    if (s === '更早') return _t('sidebar.time.earlier', s);
+    if (s === '无项目') return _t('sidebar.no_project', s);
+    if (s === '异常 / 待处理') return _t('sidebar.status.error', s);
+    if (s === '已完成') return _t('sidebar.status.done', s);
+    if (s === '运行中') return _t('sidebar.status.running', s);
+    if (s === '空闲') return _t('sidebar.status.idle', s);
+    if (window.MikoI18n && window.MikoI18n.translatePurpose) {
+      return window.MikoI18n.translatePurpose(s);
+    }
+    return s;
+  }
+
   function updateCollapseAllButton() {
     syncCompactSortLabel();
     const btn = $('btn-toggle-all-groups');
@@ -1909,8 +1935,12 @@
     if (!show) return;
     const allCollapsed = keys.every((k) => state.collapsedGroups.has(k));
     btn.dataset.state = allCollapsed ? 'collapsed' : 'expanded';
-    btn.querySelector('span').textContent = allCollapsed ? '全部展开' : '全部收起';
-    btn.title = allCollapsed ? '一键展开全部分组' : '一键收起全部分组';
+    btn.querySelector('span').textContent = allCollapsed
+      ? _t('sidebar.expand_all', '全部展开')
+      : _t('sidebar.collapse_all', '全部收起');
+    btn.title = allCollapsed
+      ? _t('sidebar.expand_all', '全部展开')
+      : _t('sidebar.collapse_all', '全部收起');
   }
 
   function renderSidebar() {
@@ -2001,8 +2031,8 @@
       const workers = q ? workersAll : workersAll.filter((c) => !isInactiveSession(c));
       if (hintEl) {
         hintEl.textContent = q
-          ? `搜索匹配 ${workers.length} 个会话`
-          : `近 3 天活跃 · ${workers.length} 个`;
+          ? `${workers.length}`
+          : _tf('sidebar.active_count', { n: workers.length }, `近 3 天活跃 · ${workers.length} 个`);
       }
 
       // 1. Running sessions ALWAYS pinned at very top!
@@ -2203,13 +2233,16 @@
               reorderSidebarGroups(state.groupMode, fromName, gName, after);
             });
           }
+          const displayGName = (isFolderMode || (isProjectMode && gName !== '无项目'))
+            ? gName
+            : translateGroupDisplayName(gName);
           hdr.innerHTML = `
             ${ICONS.chev}
             ${(isFolderMode || isProjectMode)
               ? `<span class="group-folder-ico">${ICONS.folder}</span>`
               : `<span class="group-color-dot" style="background:${purposeColor(gName)}"></span>`}
-            <span class="group-name" title="${escHtml((fMeta && fMeta.cwd) || (pMeta && pMeta.cwd) || gName)}">${escHtml(gName)}</span>
-            ${(isFolderMode || isProjectMode) ? `<button type="button" class="group-add-btn" title="在「${escHtml(gName)}」下新建对话">${ICONS.plus}</button>` : ''}
+            <span class="group-name" title="${escHtml((fMeta && fMeta.cwd) || (pMeta && pMeta.cwd) || displayGName)}">${escHtml(displayGName)}</span>
+            ${(isFolderMode || isProjectMode) ? `<button type="button" class="group-add-btn" title="${escHtml(displayGName)}">${ICONS.plus}</button>` : ''}
             <span class="count-pill">${list.length}</span>
           `;
           if (isFolderMode && fMeta) {
@@ -2270,7 +2303,7 @@
     // Footer fleet summary
     const st = state.fleetStats || { total: 0, running: 0 };
     $('fleet-running-dot').className = 'status-dot' + (st.running > 0 ? ' running' : '');
-    $('fleet-summary-text').textContent = `${st.running || 0} 运行中 · ${st.total || 0} 子 Session`;
+    $('fleet-summary-text').textContent = _tf('sidebar.fleet_pill', { running: st.running || 0, total: st.total || 0 }, `${st.running || 0} 运行中 · ${st.total || 0} 子 Session`);
     const fleetBadge = $('fleet-badge');
     if (fleetBadge) fleetBadge.textContent = String(st.total || 0);
   }
@@ -2681,7 +2714,9 @@
     $('active-conv-title').textContent = (conv.is_main && (!conv.title || conv.title === 'Personal Agent · DOT' || conv.title === 'Kiki')) ? 'Miko' : conv.title;
     const purposeEl = $('active-purpose-pill');
     if (purposeEl) {
-      purposeEl.textContent = conv.is_main ? '主控调度' : (conv.purpose || '日常协作');
+      purposeEl.textContent = conv.is_main
+        ? _t('purpose.main', '主控调度')
+        : (window.MikoI18n ? window.MikoI18n.translatePurpose(conv.purpose || '日常协作') : (conv.purpose || '日常协作'));
       purposeEl.classList.toggle('hidden', Boolean(conv.is_main));
     }
     const subRowEl = document.querySelector('.topbar-sub-row');
@@ -2765,12 +2800,12 @@
     $('btn-dispatch-model-trigger')?.classList.toggle('hidden', !conv.is_main);
     if (conv.is_main) renderDispatchModelTriggerAndPopover();
     $('prompt-input').dataset.placeholder = conv.is_main
-      ? '对 Miko 说话：随时聊、查进度、派任务，干活期间也能直接插话...'
+      ? _t('composer.dot_placeholder', '对 Miko 说话：随时聊、查进度、派任务，干活期间也能直接插话...')
       : running
         ? (effMode === 'immediate'
-          ? '⚡ Steering 模式：发送后将立即中断当前执行并插入这条指令...'
-          : '📋 Queue 排队模式：发送后将按顺序排入队列，当前任务结束后自动执行...')
-        : `与 ${prof.name} Session 对话（完成后主 Agent 会自动感知并汇报）...`;
+          ? '⚡ ' + _t('composer.mode.immediate', '插入') + '...'
+          : '📋 ' + _t('composer.mode.queue', '排队') + '...')
+        : _tf('composer.session_placeholder', { name: prof.name }, `与 ${prof.name} Session 对话（完成后主 Agent 会自动感知并汇报）...`);
 
     renderCliModelPopover(conv);
     renderPreChatBar(conv);
@@ -3714,8 +3749,8 @@
     const startMsg = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const dayDiff = Math.round((startToday - startMsg) / 86400000);
     const hm = formatDotClockTime(ts);
-    if (dayDiff === 0) return `今天 ${hm}`;
-    if (dayDiff === 1) return `昨天 ${hm}`;
+    if (dayDiff === 0) return `${_t('sidebar.time.today', '今天')} ${hm}`;
+    if (dayDiff === 1) return `${_t('sidebar.time.yesterday', '昨天')} ${hm}`;
     if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
   }
@@ -3831,7 +3866,7 @@
           const rc = document.createElement('div');
           rc.className = 'msg-read-receipt' + (isRead ? ' is-read' : '') + (isJustSent ? ' just-sent' : '');
           rc.dataset.msgReadId = m.id;
-          rc.innerHTML = UNIFIED_RECEIPT_HTML;
+          rc.innerHTML = getUnifiedReceiptHtml();
           wrap.appendChild(rc);
         }
       } else if (txt) {
@@ -3884,7 +3919,7 @@
       anchor.type = 'button';
       anchor.className = 'dot-reply-anchor';
       anchor.title = trigMsgId ? '点击跳回并高亮对应的原提问' : `原提问：${trigPreview}`;
-      anchor.innerHTML = `${ICONS.reply}<span class="dot-reply-anchor-txt">针对你的提问：「${escHtml(trigPreview)}」</span>`;
+      anchor.innerHTML = `${ICONS.reply}<span class="dot-reply-anchor-txt">${escHtml(_tf('msg.reply_to', { q: trigPreview }, `针对你的提问：「${trigPreview}」`))}</span>`;
       anchor.onclick = (e) => {
         e.stopPropagation();
         if (trigMsgId) scrollToMessageById(trigMsgId);
@@ -3912,7 +3947,7 @@
       hdr.className = 'dot-digest-hdr';
       hdr.innerHTML = `
         <span class="dot-digest-title"><span>📑</span><span>${escHtml(mMeta.title || `多任务结果汇总（${items.length} 项）`)}</span></span>
-        <button type="button" class="dot-rc-btn primary btn-digest-drawer">右侧精读全部 ↗</button>
+        <button type="button" class="dot-rc-btn primary btn-digest-drawer">${escHtml(_t('card.digest_read_all', '右侧精读全部 ↗'))}</button>
       `;
       hdr.querySelector('.btn-digest-drawer').onclick = (e) => {
         e.stopPropagation();
@@ -3951,9 +3986,9 @@
       const foot = document.createElement('div');
       foot.className = 'dot-rc-foot';
       foot.innerHTML = `
-        <button type="button" class="dot-rc-btn primary btn-d-read">右侧精读此项 ↗</button>
-        <button type="button" class="dot-rc-btn btn-d-ask">追问这项</button>
-        ${curItem.linked_conv_id ? '<button type="button" class="dot-rc-btn btn-d-sess">原 Session ↗</button>' : ''}
+        <button type="button" class="dot-rc-btn primary btn-d-read">${escHtml(_t('card.digest_read_one', '右侧精读此项 ↗'))}</button>
+        <button type="button" class="dot-rc-btn btn-d-ask">${escHtml(_t('card.follow_up', '追问这项'))}</button>
+        ${curItem.linked_conv_id ? `<button type="button" class="dot-rc-btn btn-d-sess">${escHtml(_t('card.open_session', '原 Session ↗'))}</button>` : ''}
         <span class="dot-rc-meta" style="margin-left:auto;">${escHtml((state.cliProfiles[curItem.cli_type] || {}).short || curItem.cli_type || 'Agy')}${curItem.elapsed ? ` · ${formatDuration(curItem.elapsed)}` : ''}${curItem.tool_count ? ` · ${curItem.tool_count} tools` : ''}</span>
       `;
       foot.querySelector('.btn-d-read').onclick = (e) => {
@@ -3990,7 +4025,7 @@
         <div class="dot-rc-hdr-left">
           <span class="dot-rc-emoji">${escHtml(emoji)}</span>
           <span class="dot-rc-title" title="${escHtml(rawTitle)}">${escHtml(rawTitle)}</span>
-          <span class="dot-rc-status${isErr ? ' is-error' : ''}">${isErr ? '异常' : '已完成'}</span>
+          <span class="dot-rc-status${isErr ? ' is-error' : ''}">${escHtml(isErr ? _t('card.error', '异常') : _t('card.done', '已完成'))}</span>
         </div>
         <span class="dot-rc-meta">${escHtml(metaParts.join(' · '))}</span>
       `;
@@ -4016,10 +4051,10 @@
       const foot = document.createElement('div');
       foot.className = 'dot-rc-foot';
       foot.innerHTML = `
-        <button type="button" class="dot-rc-btn btn-rc-toggle">${expanded ? '收起全文 ▴' : '展开全文 ▾'}</button>
-        <button type="button" class="dot-rc-btn primary btn-rc-drawer">右侧精读 ↗</button>
-        <button type="button" class="dot-rc-btn btn-rc-ask">追问这项</button>
-        ${mMeta.linked_conv_id ? '<button type="button" class="dot-rc-btn btn-rc-sess">原 Session ↗</button>' : ''}
+        <button type="button" class="dot-rc-btn btn-rc-toggle">${escHtml(expanded ? _t('card.collapse', '收起全文 ▴') : _t('card.expand', '展开全文 ▾'))}</button>
+        <button type="button" class="dot-rc-btn primary btn-rc-drawer">${escHtml(_t('card.read_panel', '右侧精读 ↗'))}</button>
+        <button type="button" class="dot-rc-btn btn-rc-ask">${escHtml(_t('card.follow_up', '追问这项'))}</button>
+        ${mMeta.linked_conv_id ? `<button type="button" class="dot-rc-btn btn-rc-sess">${escHtml(_t('card.open_session', '原 Session ↗'))}</button>` : ''}
       `;
       foot.querySelector('.btn-rc-toggle').onclick = (e) => {
         e.stopPropagation();
@@ -5109,7 +5144,11 @@
 
   // Unified single-DOM receipt markup: transitioning Sent -> Read toggles `.is-read` purely via GPU transitions
   // (1st tick stays rock-solid, 2nd tick glides beside it, label crossfades cleanly — ZERO innerHTML swap or flicker!)
-  const UNIFIED_RECEIPT_HTML = '<svg class="rc-check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path class="rc-tick-1" pathLength="1" d="M18 6 7 17l-5-5"/><path class="rc-tick-2" pathLength="1" d="m22 10-7.5 7.5L13 16"/></svg><span class="rc-label-stack"><span class="rc-txt rc-txt-sent">已发送</span><span class="rc-txt rc-txt-read">已读</span></span>';
+  function getUnifiedReceiptHtml() {
+    const sent = escHtml(_t('msg.sent', '已发送'));
+    const read = escHtml(_t('msg.read', '已读'));
+    return `<svg class="rc-check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path class="rc-tick-1" pathLength="1" d="M18 6 7 17l-5-5"/><path class="rc-tick-2" pathLength="1" d="m22 10-7.5 7.5L13 16"/></svg><span class="rc-label-stack"><span class="rc-txt rc-txt-sent">${sent}</span><span class="rc-txt rc-txt-read">${read}</span></span>`;
+  }
 
   function pruneExpandedDotJobs(jobs) {
     const liveIds = new Set((jobs || []).map((j) => j.id));
@@ -7594,7 +7633,7 @@
       anchor.type = 'button';
       anchor.className = 'dot-reply-anchor';
       anchor.style.marginBottom = '10px';
-      anchor.innerHTML = `${ICONS.reply}<span class="dot-reply-anchor-txt">针对你的提问：「${escHtml(active.trigger_preview)}」</span>`;
+      anchor.innerHTML = `${ICONS.reply}<span class="dot-reply-anchor-txt">${escHtml(_tf('msg.reply_to', { q: active.trigger_preview }, `针对你的提问：「${active.trigger_preview}」`))}</span>`;
       anchor.onclick = () => {
         if (active.trigger_msg_id) scrollToMessageById(active.trigger_msg_id);
       };
@@ -7700,7 +7739,7 @@
     tray?.classList.remove('is-open');
     bar?.setAttribute('aria-expanded', 'false');
     const lblEl = $('dot-jobs-toggle-label');
-    if (lblEl) lblEl.textContent = '收件箱';
+    if (lblEl) lblEl.textContent = _t('inbox.label', '收件箱');
     pop.classList.add('is-closing');
     setTimeout(() => {
       pop.classList.remove('is-closing');
@@ -7863,11 +7902,11 @@
     }
     if (countEl) {
       if (jobs.length > 0 && unseenDone.length > 0) {
-        countEl.textContent = `${jobs.length} 个运行中 · ${unseenDone.length} 个已完成待看`;
+        countEl.textContent = _tf('inbox.running_and_done', { running: jobs.length, done: unseenDone.length }, `${jobs.length} 个运行中 · ${unseenDone.length} 个已完成待看`);
       } else if (jobs.length > 0) {
-        countEl.textContent = `${jobs.length} 个任务运行中`;
+        countEl.textContent = _tf('inbox.running_only', { running: jobs.length }, `${jobs.length} 个任务运行中`);
       } else {
-        countEl.textContent = `${unseenDone.length} 个后台任务已完成待看`;
+        countEl.textContent = _tf('inbox.done_only', { done: unseenDone.length }, `${unseenDone.length} 个后台任务已完成待看`);
       }
     }
     if (prevEl) {
@@ -7888,7 +7927,7 @@
     tray.classList.toggle('is-open', isOpen);
     pop.classList.toggle('hidden', !isOpen);
     bar.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    if (lblEl) lblEl.textContent = isOpen ? '收起' : '收件箱';
+    if (lblEl) lblEl.textContent = isOpen ? _t('inbox.collapse', '收起') : _t('inbox.label', '收件箱');
 
     if (isOpen) {
       // Preserve user's scroll position inside the inbox popover across live WS updates!
@@ -7897,11 +7936,11 @@
       const hdr = document.createElement('div');
       hdr.className = 'dot-tray-pop-hdr';
       hdr.innerHTML = `
-        <span>后台任务收件箱（运行 ${jobs.length} · 待看 ${unseenDone.length}）</span>
+        <span>${escHtml(_tf('inbox.header', { running: jobs.length, done: unseenDone.length }, `后台任务收件箱（运行 ${jobs.length} · 待看 ${unseenDone.length}）`))}</span>
         <span class="dot-tray-sec-acts">
-          ${recentDone.length >= 2 ? '<button type="button" class="dot-tray-mini-btn btn-tray-digest" title="将多项已完成任务合并为一张多标签卡片发到主对话">📑 汇总成 Tabs 卡</button>' : ''}
-          ${recentDone.length >= 1 ? '<button type="button" class="dot-tray-mini-btn btn-tray-open-all" title="在右侧抽屉横向切换精读全部已完成报告">精读全部 ↗</button>' : ''}
-          ${unseenDone.length >= 1 ? '<button type="button" class="dot-tray-mini-btn btn-tray-seen-all">全部已读</button>' : ''}
+          ${recentDone.length >= 2 ? '<button type="button" class="dot-tray-mini-btn btn-tray-digest">📑 Tabs</button>' : ''}
+          ${recentDone.length >= 1 ? `<button type="button" class="dot-tray-mini-btn btn-tray-open-all">${escHtml(_t('card.digest_read_all', '精读全部 ↗'))}</button>` : ''}
+          ${unseenDone.length >= 1 ? `<button type="button" class="dot-tray-mini-btn btn-tray-seen-all">${escHtml(_t('inbox.mark_all_read', '全部已读'))}</button>` : ''}
         </span>
       `;
       hdr.querySelector('.btn-tray-digest')?.addEventListener('click', (e) => {
@@ -8859,10 +8898,18 @@
 
   function formatWatchInterval(min) {
     const n = Number(min) || 120;
-    const hit = WATCH_INTERVAL_OPTIONS.find((o) => o.min === n);
-    if (hit) return hit.label;
-    if (n >= 60 && n % 60 === 0) return `每 ${n / 60} 小时`;
-    return `每 ${n} 分钟`;
+    const keyMap = {
+      30: 'radar.interval.m30',
+      60: 'radar.interval.h1',
+      120: 'radar.interval.h2',
+      180: 'radar.interval.h3',
+      360: 'radar.interval.h6',
+      720: 'radar.interval.h12',
+      1440: 'radar.interval.h24',
+    };
+    if (keyMap[n]) return _t(keyMap[n], n >= 60 ? `每 ${n / 60} 小时` : `每 ${n} 分钟`);
+    if (n >= 60 && n % 60 === 0) return _tf('radar.interval.hours', { n: n / 60 }, `每 ${n / 60} 小时`);
+    return _tf('radar.interval.mins', { n }, `每 ${n} 分钟`);
   }
 
   function formatRadarSummaryParts(raw) {
@@ -8925,20 +8972,20 @@
         ? WATCH_INTERVAL_OPTIONS
         : [...WATCH_INTERVAL_OPTIONS, { min: curMin, label: formatWatchInterval(curMin) }].sort((a, b) => a.min - b.min);
       const optHtml = opts
-        .map((o) => `<option value="${o.min}" ${o.min === curMin ? 'selected' : ''}>${escHtml(o.label)}</option>`)
+        .map((o) => `<option value="${o.min}" ${o.min === curMin ? 'selected' : ''}>${escHtml(formatWatchInterval(o.min))}</option>`)
         .join('');
-      const lastChk = w.last_checked_at ? ` · 上次巡检 ${formatRelTime(w.last_checked_at)}` : '';
+      const lastChk = w.last_checked_at ? ` · ${_tf('radar.last_checked', { t: formatRelTime(w.last_checked_at) }, `上次巡检 ${formatRelTime(w.last_checked_at)}`)}` : '';
       card.innerHTML = `
         <div class="info-card-top">
           <span class="info-card-title">${escHtml(w.topic)}</span>
           <span class="count-pill">${escHtml(w.kind)}</span>
         </div>
-        <div class="info-card-sub">Query: ${escHtml(w.query)}${lastChk}${w.enabled ? '' : ' · 已暂停'}</div>
+        <div class="info-card-sub">Query: ${escHtml(w.query)}${lastChk}${w.enabled ? '' : ` · ${_t('radar.paused', '已暂停')}`}</div>
         <div class="info-card-actions">
-          <select class="watch-interval-select" title="调整自动巡检与推送间隔">${optHtml}</select>
-          <button class="small-btn btn-check-one">立即巡检</button>
-          <button class="small-btn btn-toggle-w">${w.enabled ? '暂停' : '启用'}</button>
-          <button class="small-btn btn-del-w" style="color:var(--red);">删除</button>
+          <select class="watch-interval-select">${optHtml}</select>
+          <button class="small-btn btn-check-one">${escHtml(_t('radar.run_now', '立即巡检'))}</button>
+          <button class="small-btn btn-toggle-w">${escHtml(w.enabled ? _t('radar.pause', '暂停') : _t('radar.enable', '启用'))}</button>
+          <button class="small-btn btn-del-w" style="color:var(--red);">${escHtml(_t('radar.delete', '删除'))}</button>
         </div>
       `;
       card.querySelector('.watch-interval-select').onchange = async (e) => {
@@ -8955,7 +9002,7 @@
     const rList = $('radar-recent-list');
     rList.innerHTML = '';
     if (!(state.radarRecent || []).length) {
-      rList.innerHTML = '<div style="font-size:12px;color:var(--text-dim);padding:6px;">点击右上角「📡 立即巡检」即可实时拉取最新 arXiv 论文与 GitHub 开源动态，主 Agent 会主动发言汇报！</div>';
+      rList.innerHTML = `<div style="font-size:12px;color:var(--text-dim);padding:6px;">${escHtml(_t('radar.empty_hint', '点击右上角「立即巡检」即可实时拉取最新 arXiv 论文与 GitHub 开源动态，主 Agent 会主动发言汇报！'))}</div>`;
       return;
     }
     state.radarRecent.forEach((it) => {
@@ -8968,7 +9015,7 @@
         ${parts.depth ? `<div><span class="radar-depth-tag">${escHtml(parts.depth)}</span></div>` : ''}
         <div class="info-card-body radar-md md-body"></div>
         <div class="info-card-actions">
-          <button class="small-btn btn-disp-item">⚡ 派发调研 Session</button>
+          <button class="small-btn btn-disp-item">${escHtml(_t('radar.dispatch_btn', '⚡ 派发调研 Session'))}</button>
         </div>
       `;
       const bodyEl = card.querySelector('.info-card-body');
@@ -9836,6 +9883,12 @@
         i18n.setLang(sel.value);
         const other = sel.id === 'sidebar-lang-select' ? $('settings-lang-select') : $('sidebar-lang-select');
         if (other) other.value = i18n.getLang();
+        renderSidebar();
+        renderHeaderAndComposer();
+        renderMessages(false);
+        renderDotJobsTray();
+        renderRadarPanel();
+        if (typeof renderFleetPanel === 'function' && state.activePanel === 'fleet') renderFleetPanel();
         if (state.activeSettingsTab === 'appearance' && !$('modal-settings')?.classList.contains('hidden')) {
           renderSettingsCliLogosPane();
         }
