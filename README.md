@@ -19,6 +19,28 @@
 
 ---
 
+## Interface Preview
+
+<p align="center">
+  <img src="docs/assets/miko-hero-desktop.png" alt="Miko Desktop Light — Full-Duplex Chat, Task Inbox & Proactive Radar" width="100%" />
+  <br />
+  <em>Full-Duplex Main Chat (Light Theme) · Instant System-1 reply + structured background task result cards + docked Task Inbox + Proactive Radar</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/miko-dark-workbench.png" alt="Miko Desktop Dark — Native CLI Coding Session & Split Files Workbench" width="100%" />
+  <br />
+  <em>Native CLI Coding Session (Dark Theme) · Isolated Git branch + integrated multi-tab Files &amp; Code Workbench</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/miko-mobile-pwa.png" alt="Miko Mobile PWA — Dark Theme Chat & Warm Cream Multi-CLI Drawer" width="100%" />
+  <br />
+  <em>Mobile PWA (60fps) · Dark Theme full-duplex chat &amp; Warm Cream multi-CLI session drawer</em>
+</p>
+
+---
+
 ## Full-Duplex Dual-Loop Architecture
 
 Most AI coding tools force you to **sit and wait** while a single agent blocks your prompt box. **Miko separates instant conversation from deep execution via a full-duplex dual-loop architecture:**
@@ -55,22 +77,6 @@ Most AI coding tools force you to **sit and wait** while a single agent blocks y
 - **Unified Cross-CLI Long-Term Memory** — Built-in Markdown Compiled Wiki shared across every CLI via `SessionStart` hooks and scheduled curation. Switch from Claude to Codex to Antigravity without repeating yourself.
 - **Local-First & Privacy-Safe** — Runs on your own hardware or private VPS. Local SQLite WAL storage, PBKDF2 + `HttpOnly` cookie auth, outbound-only Worker WebSockets with local command allowlists and audit logs — zero cloud lock-in, zero telemetry.
 - **Custom CLI Branding** — Official HD vector logos for official CLIs, automatic sapphire-blue variants for unofficial/proxy endpoints, plus per-CLI custom image upload & one-click monochrome tinting.
-
----
-
-## Miko vs. Orca
-
-[Orca](https://github.com/stablyai/orca) is an excellent desktop ADE (Agent Development Environment) focused on parallel Git worktree coding. **Miko takes a fundamentally different approach — from a coding IDE to a 24/7 personal agent hub:**
-
-| Dimension | **Miko** | **Orca (`stablyai/orca`)** |
-| :--- | :--- | :--- |
-| **Core Positioning** | **24/7 Personal All-Round Agent** (instant chat + coding + research + proactive radar + unified TODO + cross-device tasks) | **Coding-Focused Desktop ADE** (multi-worktree coding workspace & split panes) |
-| **Interaction Model** | **Full-Duplex Dual-Loop**: chat instantly with Miko anytime; 5-lane intent routing, task inbox & 1-click promote to session | Turn-based per-worktree agent terminals & coordinator panes |
-| **UI & Cross-Device** | **Single lightweight Python Hub** serving a sleek 60fps Web/PWA (**8 languages**, phone/tablet/desktop) + **zero-dep `pa_worker.py`** | Heavy cross-platform desktop app (Electron) + companion tooling |
-| **Proactive Intelligence** | **Built-in Radar** subscribes to arXiv / GitHub / HN, reads full sources, and proactively pushes updates | Manual prompt-driven workflows |
-| **Cross-CLI Memory** | **Unified Compiled Wiki** shared automatically across Claude, Codex, Antigravity & custom CLIs via hooks | Context stays per-worktree / per-session |
-| **Native CLI Sync** | **Two-way sync** with native terminal CLI histories — start in terminal, continue on phone seamlessly | Runs inside Orca-managed sessions |
-| **Git Worktrees & Diff Review** | Built-in automatic Git Worktree isolation, split file explorer, inline Review Diff drawer & GitHub/GitLab/Linear/Jira sync | Built-in Git Worktree isolation, diff comments & embedded browser |
 
 ---
 
@@ -162,6 +168,12 @@ Miko provides real terminal, file explorer, and CLI execution capabilities:
 - **Loopback by default**: binds to `127.0.0.1:14500` unless you explicitly set `MIKO_HOST=0.0.0.0` or `--host dual`.
 - **Recommended remote access**: expose via **Tailscale**, **Cloudflare Tunnel**, or a TLS reverse proxy (Caddy/Nginx) — never expose plain HTTP directly to the public internet.
 - **Worker guardrails**: remote workers enforce `allowlist` (default), interactive OS approval (`prompt`), or scoped `full` mode with `--allowed-root` path boundaries and JSONL audit logs.
+
+---
+
+## Acknowledgements
+
+- Inspired by and referencing ideas from [nwverse/persona](https://github.com/nwverse/persona) — thank you for the great inspiration on personal agent interaction design.
 
 ---
 

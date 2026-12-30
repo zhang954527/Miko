@@ -19,6 +19,28 @@
 
 ---
 
+## 화면 미리보기
+
+<p align="center">
+  <img src="docs/assets/miko-hero-desktop.png" alt="Miko 데스크톱 라이트 테마 — 전이중 메인 채팅, 작업 수신함 및 프로액티브 레이더" width="100%" />
+  <br />
+  <em>데스크톱 라이트 테마 · 전이중 메인 채팅 + 백그라운드 결과 카드 + 플로팅 수신함 + 프로액티브 레이더</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/miko-dark-workbench.png" alt="Miko 데스크톱 다크 테마 — 네이티브 CLI 코딩 세션 및 파일·코드 워크벤치" width="100%" />
+  <br />
+  <em>데스크톱 다크 테마 · 네이티브 CLI 코딩 세션 + 우측 멀티탭 파일 트리 및 코드 뷰어 워크벤치</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/miko-mobile-pwa.png" alt="Miko 모바일 PWA — 다크 테마 채팅 및 크림 테마 멀티 CLI 드로어" width="100%" />
+  <br />
+  <em>모바일 PWA (60fps) · 다크 테마 전이중 채팅 &amp; 크림 테마 멀티 CLI 세션 드로어</em>
+</p>
+
+---
+
 ## 핵심 아키텍처: 전이중 듀얼 루프(Full-Duplex Dual-Loop)
 
 기존 AI 코딩 도구는 에이전트가 응답을 마칠 때까지 입력창이 막혀 **기다려야 하는 문제**가 있습니다. **Miko는 '즉각 대화(System-1)'와 '비동기 병렬 실행(System-2)'을 완전히 분리한 전이중 듀얼 루프 아키텍처로 흐름이 끊기지 않는 경험을 제공합니다.**
@@ -57,22 +79,6 @@
 
 ---
 
-## Miko vs. Orca 비교
-
-[Orca](https://github.com/stablyai/orca)는 병렬 Git Worktree 코딩에 특화된 데스크톱 ADE입니다. **Miko는 '코딩 전용 IDE'를 넘어 '24×7 개인 올라운드 에이전트 허브'를 지향합니다:**
-
-| 항목 | **Miko** | **Orca (`stablyai/orca`)** |
-| :--- | :--- | :--- |
-| **핵심 포지션** | **24×7 개인 올라운드 에이전트** (즉각 대화 + 코딩 + 리서치 + 레이더 + 통합 TODO + 크로스 머신) | **코딩 중심 데스크톱 ADE** (다중 Worktree 코딩 환경) |
-| **인터랙션 모델** | **전이중 듀얼 루프**: 언제든 즉시 응답, 5-레인 분배, 작업 수신함 및 원클릭 세션 승격 | Worktree 단위 턴 기반 터미널 워크스페이스 |
-| **UI 및 크로스 디바이스** | **경량 Python Hub** 하나로 60fps Web/PWA(**8개 언어**) 제공 + 무의존성 `pa_worker.py` | 무거운 Electron 데스크톱 앱 중심 |
-| **능동 인텔리전스** | **내장 레이더**가 논문/오픈소스를 자동 정독 후 먼저 요약 보고 | 수동 프롬프트 기반 실행 중심 |
-| **CLI 통합 메모리** | **Compiled Wiki**를 모든 CLI에서 Hook으로 자동 공유 | Worktree / 세션별 컨텍스트 격리 |
-| **네이티브 터미널 동기화** | 로컬·원격 터미널 CLI 히스토리와 **실시간 양방향 동기화** | 앱 내부 세션 중심 |
-| **Worktree 및 리뷰** | 자동 Git Worktree 격리, 분할 파일 탐색기, 라인 단위 Diff 리뷰 및 이슈 연동 내장 | Git Worktree 격리 및 Diff 코멘트 내장 |
-
----
-
 ## 빠른 시작
 
 ### 방법 1: AI 에이전트로 원커맨드 자동 설치·배포 (추천)
@@ -107,6 +113,12 @@ python3 server.py
 ```
 
 브라우저에서 `http://127.0.0.1:14500`에 접속하면 첫 실행 시 **초기 비밀번호 설정 화면**이 나타나며 바로 시작할 수 있습니다. MacBook이나 원격 서버를 Worker 노드로 연결하는 방법은 [worker/README.md](worker/README.md)를 참고하세요.
+
+---
+
+## 참고 및 감사의 말
+
+- 개인 에이전트 인터랙션과 설계 과정에서 [nwverse/persona](https://github.com/nwverse/persona) 프로젝트로부터 영감과 참고를 얻었습니다. 감사드립니다.
 
 ---
 

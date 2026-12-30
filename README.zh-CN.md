@@ -19,6 +19,28 @@
 
 ---
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/assets/miko-hero-desktop.png" alt="Miko 桌面浅色主题 — 全双工主对话、任务收件箱与主动情报雷达" width="100%" />
+  <br />
+  <em>桌面端浅色主题 · 全双工极速对话 + 后台任务摘要卡片 + 悬浮收件箱 + 右侧主动情报雷达</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/miko-dark-workbench.png" alt="Miko 桌面深色主题 — 原生 CLI 编程会话与右侧分栏文件代码浏览器" width="100%" />
+  <br />
+  <em>桌面端深色主题 · 原生 CLI 编程会话（自动 Git 分支隔离）+ 右侧多标签文件树与代码预览工作台</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/miko-mobile-pwa.png" alt="Miko 手机端 PWA — 深色对话流与米黄主题多 CLI 会话抽屉" width="100%" />
+  <br />
+  <em>手机端 60fps PWA · 深色全双工主对话 + 米黄主题多 CLI 会话侧滑抽屉</em>
+</p>
+
+---
+
 ## 核心架构：全双工双循环与五路智能分流
 
 大多数 AI 工具在你发完一句话后就会**卡住输入框让你干等**。**Miko 将「极速实时对话」与「深度异步执行」彻底解耦，通过全双工双循环架构实现永不阻塞的交互体验：**
@@ -55,22 +77,6 @@
 - **统一长期记忆（Compiled Wiki）** — 内置跨 CLI 共享记忆库，通过 `SessionStart` Hook 与定时编纂（Curator）自动沉淀你的偏好与决策；从 Claude 切到 Codex 或 Antigravity 也能无缝延续上下文。
 - **本地部署，隐私安全** — 完全自托管在你的本机或私有服务器，本地 SQLite WAL 存储、PBKDF2 + `HttpOnly` 鉴权、远端 Worker 仅主动出站 WebSocket 连接并带本地命令白名单与审计日志，零遥测、零云端锁定。
 - **高颜值 CLI 图标定制** — 官方 CLI 自动显示高清官方矢量标，非官方/代理 CLI 自动切换宝石蓝定制标，支持为每个 CLI 上传自定义图片与一键换单色。
-
----
-
-## 与 Orca 的核心区别与优势
-
-[Orca](https://github.com/stablyai/orca) 是一款优秀的桌面端多 Worktree 编程工作台（ADE）。**Miko 与 Orca 的核心差异在于：从“写代码专用桌面 IDE”跃升为“24×7 个人全能中枢”：**
-
-| 维度 | **Miko** | **Orca (`stablyai/orca`)** |
-| :--- | :--- | :--- |
-| **产品定位** | **个人全能 Agent 中枢**（即时对话 + 编程 + 调研 + 情报雷达 + 统一 TODO + 跨机自动化） | **专注编程的桌面端 ADE**（多 Git Worktree 并行编码与分屏） |
-| **交互体验** | **全双工双循环**：随时开口即时响应，五路智能分流、收件箱防刷屏、跨端已读同步 | 以单 Worktree 会话/终端分屏为主的回合制交互 |
-| **UI 与跨端部署** | **轻量单机 Hub 直接托管 60fps 前端（8 国语言）**，手机 / 平板 / 电脑浏览器即开即用；远端靠**零依赖单文件 `pa_worker.py`** 一分钟接入 | 重型桌面客户端（Electron）形态为主 |
-| **主动情报推送** | **内置主动雷达**：订阅论文/开源项目，自动精读并主动开口汇报 | 以人工发起任务为主 |
-| **跨 CLI 统一记忆** | **内置 Compiled Wiki**：Claude / Codex / Antigravity 自动共享同一份长期记忆 | 上下文按 Worktree / 会话隔离 |
-| **终端双向同步** | 与本机和远端终端 CLI 原生历史**实时双向同步**，电脑终端聊一半，手机打开无缝接着聊 | 仅限工具内发起的会话 |
-| **Worktree 与审查** | 同样内置自动 Git Worktree 隔离、分栏代码树、行级 Diff 批注回传与工单联动 | 内置 Git Worktree 隔离与 Diff 审查 |
 
 ---
 
@@ -119,6 +125,12 @@ python3 server.py
 > **纯云端 / 无本地 CLI 模式**：`python3 server.py --host 0.0.0.0 --port 14500 --no-local-worker`
 
 若需接入 MacBook 或其他机器作为远端 Worker 节点，详见 [worker/README.md](worker/README.md)。
+
+---
+
+## 参考与致谢
+
+- 本项目在个人 Agent 交互理念与设计上参考并致谢了 [nwverse/persona](https://github.com/nwverse/persona) 项目。
 
 ---
 
