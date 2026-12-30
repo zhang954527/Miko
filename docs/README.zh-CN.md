@@ -46,7 +46,7 @@
 大多数 AI 工具在你发完一句话后就会**卡住输入框让你干等**。**Miko 将「极速实时对话」与「深度异步执行」彻底解耦，通过全双工双循环架构实现永不阻塞的交互体验：**
 
 <p align="center">
-  <img src="assets/miko-dual-loop-architecture.svg" alt="Miko 全双工双循环架构原理图" width="100%" />
+  <img src="assets/zh-CN/miko-dual-loop-architecture.svg" alt="Miko 全双工双循环架构原理图" width="100%" />
 </p>
 
 ### 实时对话与分流机制

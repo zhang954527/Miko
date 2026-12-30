@@ -46,7 +46,7 @@
 기존 AI 코딩 도구는 에이전트가 응답을 마칠 때까지 입력창이 막혀 **기다려야 하는 문제**가 있습니다. **Miko는 '즉각 대화(System-1)'와 '비동기 병렬 실행(System-2)'을 완전히 분리한 전이중 듀얼 루프 아키텍처로 흐름이 끊기지 않는 경험을 제공합니다.**
 
 <p align="center">
-  <img src="assets/miko-dual-loop-architecture.svg" alt="Miko Full-Duplex Dual-Loop Architecture" width="100%" />
+  <img src="assets/ko/miko-dual-loop-architecture.svg" alt="Miko 전이중 듀얼 루프 아키텍처" width="100%" />
 </p>
 
 ### 실시간 대화 및 5-레인 인텐트 라우팅 메커니즘

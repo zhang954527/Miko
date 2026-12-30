@@ -46,7 +46,7 @@
 Most AI coding tools force you to **sit and wait** while a single agent blocks your prompt box. **Miko separates instant conversation from deep execution via a full-duplex dual-loop architecture:**
 
 <p align="center">
-  <img src="docs/assets/miko-dual-loop-architecture.svg" alt="Miko Full-Duplex Dual-Loop Architecture" width="100%" />
+  <img src="docs/assets/en/miko-dual-loop-architecture.svg" alt="Miko Full-Duplex Dual-Loop Architecture" width="100%" />
 </p>
 
 ### How Real-Time Conversation & Routing Work

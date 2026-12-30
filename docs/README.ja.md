@@ -46,7 +46,7 @@
 従来の AI コーディングツールは、エージェントが処理を終えるまで入力欄がロックされ**待ち時間が発生**します。**Miko は「即時対話（System-1）」と「非同期並列実行（System-2）」を完全分離した全二重デュアルループ構造により、思考を一切止めずに作業を進められます。**
 
 <p align="center">
-  <img src="assets/miko-dual-loop-architecture.svg" alt="Miko Full-Duplex Dual-Loop Architecture" width="100%" />
+  <img src="assets/ja/miko-dual-loop-architecture.svg" alt="Miko 全二重デュアルループ・アーキテクチャ" width="100%" />
 </p>
 
 ### リアルタイム対話と 5 系統インテントルーティング
