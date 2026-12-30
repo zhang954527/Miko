@@ -124,4 +124,4 @@ python3 server.py
 
 ## 라이선스
 
-[MIT](LICENSE)
+[MIT License](LICENSE)

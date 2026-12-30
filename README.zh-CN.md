@@ -136,4 +136,4 @@ python3 server.py
 
 ## 开源协议
 
-[MIT](LICENSE)
+[MIT License](LICENSE)

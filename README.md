@@ -179,4 +179,4 @@ Miko provides real terminal, file explorer, and CLI execution capabilities:
 
 ## License
 
-[MIT](LICENSE)
+[MIT License](LICENSE)
