@@ -19,6 +19,7 @@ import urllib.request
 import uuid
 
 import tornado.ioloop
+import tornado.iostream
 import tornado.web
 import tornado.websocket
 from terminado import TermSocket, UniqueTermManager
@@ -2155,7 +2156,10 @@ class LocalImageHandler(tornado.web.RequestHandler):
 
 
 class LocalRawAssetHandler(tornado.web.RequestHandler):
-    """Authenticated read-only raw file server for right-drawer preview (images, HTML + relative assets, Markdown media, PDF, video/audio)."""
+    """Authenticated read-only streaming raw file server with HTTP Range support (images, HTML + relative assets, Markdown media, PDF, video/audio, downloads)."""
+
+    _MAX_STREAM_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB (streamed in 512 KiB chunks)
+    _CHUNK_BYTES = 512 * 1024
 
     _EXTRA_MIME = {
         ".html": "text/html; charset=utf-8",
@@ -2184,56 +2188,137 @@ class LocalRawAssetHandler(tornado.web.RequestHandler):
         ".md": "text/markdown; charset=utf-8",
         ".woff2": "font/woff2",
         ".woff": "font/woff",
+        ".zip": "application/zip",
+        ".blend": "application/octet-stream",
+        ".exr": "image/x-exr",
+        ".glb": "model/gltf-binary",
+        ".gltf": "model/gltf+json",
     }
 
-    def get(self, subpath):
+    def _resolve_target(self, subpath):
         if not _is_authed(self):
             self.set_status(401)
             self.finish("Unauthorized")
-            return
+            return None
         raw = urllib.parse.unquote(subpath or "").lstrip("/")
         if not raw:
             self.set_status(400)
             self.finish("Missing path")
-            return
+            return None
         try:
             target = pathlib.Path("/" + raw).resolve()
         except Exception:
             self.set_status(400)
             self.finish("Invalid path")
-            return
+            return None
         if not any(target == r or r in target.parents for r in LocalFileHandler._ALLOWED_ROOTS):
             self.set_status(403)
             self.finish("Access denied")
-            return
+            return None
         lower_name = target.name.lower()
         if any(p in LocalFileHandler._BLOCKED_DIRS for p in target.parts) or any(
             s in lower_name for s in LocalFileHandler._BLOCKED_NAME_SUBSTRS
         ):
             self.set_status(403)
             self.finish("Protected file cannot be accessed")
-            return
+            return None
         if not target.is_file():
             self.set_status(404)
             self.finish("Not found")
+            return None
+        return target
+
+    def _apply_common_headers(self, target: pathlib.Path):
+        ext = target.suffix.lower()
+        mime = self._EXTRA_MIME.get(ext) or mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        self.set_header("Content-Type", mime)
+        self.set_header("Accept-Ranges", "bytes")
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header("Cache-Control", "private, max-age=300")
+        if self.get_query_argument("download", "") in ("1", "true", "yes"):
+            quoted = urllib.parse.quote(target.name)
+            self.set_header("Content-Disposition", f"attachment; filename*=UTF-8''{quoted}")
+
+    def head(self, subpath):
+        target = self._resolve_target(subpath)
+        if target is None:
             return
         try:
             size = target.stat().st_size
-            if size > 50 * 1024 * 1024:
-                self.set_status(413)
-                self.finish("File too large to preview")
-                return
-            data = target.read_bytes()
+        except OSError:
+            self.set_status(404)
+            self.finish()
+            return
+        self._apply_common_headers(target)
+        self.set_header("Content-Length", str(size))
+        self.finish()
+
+    async def get(self, subpath):
+        target = self._resolve_target(subpath)
+        if target is None:
+            return
+        try:
+            size = target.stat().st_size
         except OSError:
             self.set_status(404)
             self.finish("Read failed")
             return
-        ext = target.suffix.lower()
-        mime = self._EXTRA_MIME.get(ext) or mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-        self.set_header("Content-Type", mime)
-        self.set_header("X-Content-Type-Options", "nosniff")
-        self.set_header("Cache-Control", "private, max-age=300")
-        self.finish(data)
+        if size > self._MAX_STREAM_BYTES:
+            self.set_status(413)
+            self.finish("File too large to serve")
+            return
+
+        self._apply_common_headers(target)
+        start = 0
+        end = size - 1
+        range_hdr = (self.request.headers.get("Range") or "").strip()
+        if range_hdr and size > 0:
+            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr)
+            if not m or (m.group(1) == "" and m.group(2) == ""):
+                self.set_status(416)
+                self.set_header("Content-Range", f"bytes */{size}")
+                self.finish()
+                return
+            if m.group(1) == "":
+                suffix_len = int(m.group(2))
+                start = max(0, size - suffix_len)
+                end = size - 1
+            else:
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            if start >= size or start > end:
+                self.set_status(416)
+                self.set_header("Content-Range", f"bytes */{size}")
+                self.finish()
+                return
+            end = min(end, size - 1)
+            self.set_status(206)
+            self.set_header("Content-Range", f"bytes {start}-{end}/{size}")
+
+        remaining = (end - start + 1) if size > 0 else 0
+        self.set_header("Content-Length", str(remaining))
+        if remaining == 0:
+            self.finish()
+            return
+
+        try:
+            with target.open("rb") as fp:
+                if start > 0:
+                    fp.seek(start)
+                while remaining > 0:
+                    chunk = fp.read(min(self._CHUNK_BYTES, remaining))
+                    if not chunk:
+                        break
+                    self.write(chunk)
+                    remaining -= len(chunk)
+                    await self.flush()
+            self.finish()
+        except tornado.iostream.StreamClosedError:
+            return
+        except OSError:
+            if not self._headers_written:
+                self.set_status(404)
+                self.finish("Read failed")
 
 
 def _extract_bearer_token(request):

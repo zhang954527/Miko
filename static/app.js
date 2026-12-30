@@ -505,17 +505,89 @@
     return '<span class="fl-ico fl-gen"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>';
   }
 
-  function parseFileLinkHref(href) {
+  function resolveLocalBaseDir(explicitBaseDir = '') {
+    let dir = String(explicitBaseDir || '').trim();
+    if (!dir) {
+      const conv = typeof getActiveConv === 'function' ? getActiveConv() : null;
+      dir = String((conv && conv.cwd) || '').trim();
+    }
+    if (!dir) return '';
+    const home = getHomeDir();
+    if (home && home.startsWith('/')) {
+      if (dir === '~') dir = home;
+      else if (dir.startsWith('~/')) dir = home.replace(/\/+$/, '') + dir.slice(1);
+    }
+    return dir.replace(/\/+$/, '');
+  }
+
+  function joinNormalizedLocalPath(baseDir, relPath) {
+    const cleanBase = resolveLocalBaseDir(baseDir);
+    if (!cleanBase || !cleanBase.startsWith('/')) return '';
+    const parts = cleanBase.split('/');
+    String(relPath || '').split('/').forEach((seg) => {
+      if (!seg || seg === '.') return;
+      if (seg === '..') {
+        if (parts.length > 1) parts.pop();
+      } else {
+        parts.push(seg);
+      }
+    });
+    return parts.join('/') || '/';
+  }
+
+  function parseFileLinkHref(href, baseDir = '') {
     const raw = String(href || '').trim();
-    if (!raw.toLowerCase().startsWith('file://')) return null;
-    let rest = raw.replace(/^file:\/\//i, '');
+    if (!raw || raw.startsWith('#') || raw.startsWith('//')) return null;
+    let rest = '';
+    const lower = raw.toLowerCase();
+    if (lower.startsWith('file://')) {
+      rest = raw.replace(/^file:\/\//i, '');
+    } else if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+      // External scheme (http:, https:, mailto:, javascript:, data:, etc.)
+      return null;
+    } else if (raw.startsWith('/api/') || raw.startsWith('/static/')) {
+      return null;
+    } else if (raw.startsWith('~/')) {
+      const home = getHomeDir();
+      if (!home || !home.startsWith('/')) return null;
+      rest = home.replace(/\/+$/, '') + raw.slice(1);
+    } else if (
+      raw.startsWith('/') &&
+      ((getHomeDir().startsWith('/') && raw.startsWith(getHomeDir() + '/')) ||
+        raw.startsWith('/home/') ||
+        raw.startsWith('/Users/') ||
+        raw.startsWith('/data00/'))
+    ) {
+      rest = raw;
+    } else {
+      // Relative path inside the active conversation / markdown document directory
+      const resolvedBase = resolveLocalBaseDir(baseDir);
+      if (!resolvedBase || !resolvedBase.startsWith('/')) return null;
+      const isLikelyRelativeFile =
+        raw.startsWith('./') ||
+        raw.startsWith('../') ||
+        raw.includes('/') ||
+        /\.[a-z0-9]{1,8}(?:[?#].*)?$/i.test(raw);
+      if (!isLikelyRelativeFile) return null;
+      rest = raw;
+    }
+
     let hash = '';
     const hIdx = rest.indexOf('#');
     if (hIdx >= 0) {
       hash = rest.slice(hIdx + 1);
       rest = rest.slice(0, hIdx);
     }
+    const qIdx = rest.indexOf('?');
+    if (qIdx >= 0) {
+      rest = rest.slice(0, qIdx);
+    }
     try { rest = decodeURIComponent(rest); } catch {}
+    if (!rest) return null;
+    if (!rest.startsWith('/')) {
+      rest = joinNormalizedLocalPath(baseDir, rest);
+      if (!rest) return null;
+    }
     let lineStart = 0;
     let lineEnd = 0;
     const lm = hash.match(/^L?(\d+)(?:-L?(\d+))?$/i);
@@ -625,7 +697,7 @@
     }
   }
 
-  function wrapMarkdownTables(root) {
+  function wrapMarkdownTables(root, opts = {}) {
     root.querySelectorAll('table').forEach((tbl) => {
       if (tbl.parentElement && tbl.parentElement.classList.contains('md-table-scroll')) return;
       const box = document.createElement('div');
@@ -633,11 +705,12 @@
       tbl.parentNode.insertBefore(box, tbl);
       box.appendChild(tbl);
     });
-    // Decorate images inside markdown: rewrite local paths to /api/local-raw and make clickable for right-drawer preview
+    const effectiveBaseDir = resolveLocalBaseDir(opts.baseDir || root.dataset?.mdBaseDir || '');
+    // Decorate images inside markdown: rewrite local & relative paths to /api/local-raw and make clickable for right-drawer preview
     root.querySelectorAll('img').forEach((img) => {
       const rawSrc = (img.getAttribute('src') || '').trim();
       if (!rawSrc) return;
-      const rewritten = rewriteLocalAssetSrc(rawSrc, root.dataset?.mdBaseDir || '');
+      const rewritten = rewriteLocalAssetSrc(rawSrc, effectiveBaseDir);
       if (rewritten && rewritten !== rawSrc) img.setAttribute('src', rewritten);
       if (!img.classList.contains('dot-inline-logo') && !img.classList.contains('cli-svg-logo')) {
         img.classList.add('md-preview-img');
@@ -676,11 +749,11 @@
       };
       wrap.appendChild(btn);
     });
-    // Decorate file:// links with crisp file-type icons & built-in preview/code viewer; open external links in new tab
+    // Decorate local & file:// links with crisp file-type icons & built-in preview/code viewer; open external links in new tab
     root.querySelectorAll('a[href]').forEach((a) => {
       const href = (a.getAttribute('href') || '').trim();
       if (!href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:')) return;
-      const fileInfo = parseFileLinkHref(href);
+      const fileInfo = parseFileLinkHref(href, effectiveBaseDir);
       if (fileInfo) {
         a.classList.add('file-link-chip');
         a.dataset.filePath = fileInfo.path;
@@ -691,9 +764,11 @@
           ? (fileInfo.lineEnd > fileInfo.lineStart ? `:${fileInfo.lineStart}-${fileInfo.lineEnd}` : `:${fileInfo.lineStart}`)
           : '';
         const pvKind = detectPreviewKind(fileInfo.path, false);
-        a.title = pvKind
-          ? `点击在右侧栏预览：${fileInfo.path}`
-          : `点击在右侧工作区查看代码：${fileInfo.path}${tipLine}`;
+        a.title = pvKind === 'download'
+          ? `点击下载或查看文件：${fileInfo.path}`
+          : (pvKind
+            ? `点击在右侧栏预览：${fileInfo.path}`
+            : `点击在右侧工作区查看代码：${fileInfo.path}${tipLine}`);
         if (!a.querySelector('.fl-ico')) {
           const label = a.textContent || fileInfo.path.split('/').pop() || 'file';
           a.innerHTML = `${getFileIconHtml(fileInfo.path)}<span class="fl-name">${escHtml(label)}</span>`;
@@ -707,7 +782,11 @@
 
   function shortPath(p) {
     if (!p) return '~/';
-    const clean = p.replace(/^\/data00\/home\/zhang\.ziqing/, '~').replace(/^\/home\/zhang\.ziqing/, '~');
+    const home = getHomeDir().replace(/\/+$/, '');
+    let clean = String(p);
+    if (home && home.startsWith('/') && (clean === home || clean.startsWith(home + '/'))) {
+      clean = '~' + clean.slice(home.length);
+    }
     const parts = clean.split('/').filter(Boolean);
     return parts.length <= 2 ? clean : '…/' + parts.slice(-1)[0];
   }
@@ -5192,20 +5271,22 @@
     }
     if (/^https?:\/\//i.test(s)) return s;
     if (/^file:\/\//i.test(s)) {
-      const parsed = parseFileLinkHref(s);
+      const parsed = parseFileLinkHref(s, baseDir);
       return parsed?.path ? toLocalRawUrl(parsed.path) : s;
     }
-    if (s.startsWith('/') && (s.startsWith(getHomeDir() + '/') || s.startsWith('/home/') || s.startsWith('/Users/') || s.startsWith('/data00/'))) {
+    if (s.startsWith('~/')) {
+      const home = getHomeDir();
+      if (home && home.startsWith('/')) return toLocalRawUrl(home.replace(/\/+$/, '') + s.slice(1));
+    }
+    if (s.startsWith('/') && ((getHomeDir().startsWith('/') && s.startsWith(getHomeDir() + '/')) || s.startsWith('/home/') || s.startsWith('/Users/') || s.startsWith('/data00/'))) {
       return toLocalRawUrl(s);
     }
-    if (baseDir && !s.startsWith('/')) {
-      const parts = baseDir.replace(/\/+$/, '').split('/');
-      s.split('/').forEach((seg) => {
-        if (!seg || seg === '.') return;
-        if (seg === '..') { if (parts.length > 1) parts.pop(); }
-        else parts.push(seg);
-      });
-      return toLocalRawUrl(parts.join('/'));
+    const cleanBase = resolveLocalBaseDir(baseDir);
+    if (cleanBase && !s.startsWith('/')) {
+      let cleanRel = s.split('#')[0].split('?')[0];
+      try { cleanRel = decodeURIComponent(cleanRel); } catch {}
+      const joined = joinNormalizedLocalPath(cleanBase, cleanRel);
+      if (joined) return toLocalRawUrl(joined);
     }
     return s;
   }
@@ -5238,6 +5319,7 @@
     if (ext === 'pdf') return 'pdf';
     if (['mp4', 'webm', 'mov'].includes(ext)) return 'video';
     if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) return 'audio';
+    if (!isRemote && ['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'blend', 'exr', 'fbx', 'glb', 'gltf', 'obj', 'usd', 'usdz', 'dmg', 'pkg', 'whl', 'bin', 'pt', 'pth', 'safetensors', 'onnx', 'npy', 'npz'].includes(ext)) return 'download';
     return '';
   }
 
@@ -6048,10 +6130,25 @@
       wrap.className = 'pv-media-wrap';
       const media = document.createElement(item.kind);
       media.controls = true;
+      media.preload = 'metadata';
       if (item.kind === 'video') media.playsInline = true;
       media.src = item.url;
       wrap.appendChild(media);
       stage.appendChild(wrap);
+      return;
+    }
+
+    // 6. Binary / Archive Download Card (.blend, .zip, .exr, etc.)
+    if (item.kind === 'download') {
+      const dlUrl = item.url ? `${item.url}${item.url.includes('?') ? '&' : '?'}download=1` : '';
+      stage.innerHTML = `
+        <div class="pv-empty-state" style="gap:12px;">
+          <div style="font-size:32px;line-height:1;">📦</div>
+          <div style="font-size:14px;font-weight:600;color:var(--text);">${escHtml(item.title || '二进制文件')}</div>
+          <div style="font-size:12px;color:var(--muted);word-break:break-all;max-width:440px;text-align:center;">${escHtml(item.filePath || item.subtitle || '')}</div>
+          ${dlUrl ? `<a class="small-btn active" href="${escHtml(dlUrl)}" download style="text-decoration:none;margin-top:4px;">⬇ 下载文件</a>` : ''}
+        </div>
+      `;
     }
   }
 
@@ -13303,11 +13400,14 @@
     if (!a) return;
     const href = (a.getAttribute('href') || '').trim();
     if (!href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:')) return;
-    const filePath = a.dataset.filePath || (parseFileLinkHref(href)?.path || '');
+    const mdCtxRoot = a.closest('[data-md-base-dir]');
+    const ctxBaseDir = (mdCtxRoot && mdCtxRoot.dataset && mdCtxRoot.dataset.mdBaseDir) || '';
+    const parsedLink = parseFileLinkHref(href, ctxBaseDir);
+    const filePath = a.dataset.filePath || (parsedLink?.path || '');
     if (filePath) {
       e.preventDefault();
       e.stopPropagation();
-      const parsed = parseFileLinkHref(href) || {};
+      const parsed = parsedLink || {};
       const ls = parseInt(a.dataset.lineStart || '', 10) || parsed.lineStart || 0;
       const le = parseInt(a.dataset.lineEnd || '', 10) || parsed.lineEnd || 0;
       const pvKind = detectPreviewKind(filePath, false);
