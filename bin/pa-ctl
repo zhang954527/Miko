@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""pa-ctl / miko-ctl — Local control CLI for Miko (Personal Agent Studio) & worker nodes."""
+import argparse
+import getpass
+import json
+import os
+import pathlib
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+APP_DIR = pathlib.Path(__file__).resolve().parent.parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from config import get_state_dir, get_wiki_root
+
+API_URL = os.environ.get("MIKO_API_URL", os.environ.get("PA_API_URL", "http://127.0.0.1:14500")).rstrip("/")
+STATE_DIR = get_state_dir()
+WIKI_INDEX = get_wiki_root() / "index.md"
+
+
+def _load_internal_token():
+    tok = os.environ.get("PA_INTERNAL_TOKEN", "").strip()
+    if tok:
+        return tok
+    tok_file = STATE_DIR / "data" / "internal_token"
+    if tok_file.is_file():
+        return tok_file.read_text(encoding="utf-8").strip()
+    return ""
+
+
+def call_api(method, path, payload=None, timeout=30):
+    url = f"{API_URL}{path}"
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json", "X-PA-Internal-Token": _load_internal_token()}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        print(json.dumps({"ok": False, "status": exc.code, "error": body}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="pa-ctl", description="Control Personal Agent Studio")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_disp = sub.add_parser("dispatch", help="Dispatch a worker session on local or remote Worker CLIs")
+    p_disp.add_argument("--cli", default="agy", help="Local CLI (agy|agy-ark|codex|codex-ark) or remote Worker CLI (w:<node_id>:<cli>)")
+    p_disp.add_argument("--purpose", default="开发实现")
+    p_disp.add_argument("--project", default="")
+    p_disp.add_argument("--cwd", default="")
+    p_disp.add_argument("--title", default="")
+    p_disp.add_argument("--model", default="")
+    p_disp.add_argument("--prompt", required=True)
+
+    p_sess = sub.add_parser("sessions", help="List sessions")
+    p_sess.add_argument("--status", default="all")
+    p_sess.add_argument("--cli", default="all")
+
+    p_out = sub.add_parser("session-output", help="Read latest messages from a session")
+    p_out.add_argument("conv_id")
+
+    p_todo = sub.add_parser("todo", help="Manage unified TODO")
+    todo_sub = p_todo.add_subparsers(dest="todo_cmd", required=True)
+    todo_sub.add_parser("list")
+    p_tadd = todo_sub.add_parser("add")
+    p_tadd.add_argument("--title", required=True)
+    p_tadd.add_argument("--purpose", default="开发实现")
+    p_tadd.add_argument("--project", default="")
+    p_tadd.add_argument("--cli", default="agy")
+    p_tadd.add_argument("--cwd", default="")
+    p_tadd.add_argument("--summary", default="")
+    p_tupd = todo_sub.add_parser("update")
+    p_tupd.add_argument("todo_id")
+    p_tupd.add_argument("--status")
+    p_tupd.add_argument("--progress", type=int)
+    p_tupd.add_argument("--summary")
+
+    p_watch = sub.add_parser("watch", help="Manage proactive radar watches")
+    w_sub = p_watch.add_subparsers(dest="watch_cmd", required=True)
+    w_sub.add_parser("list")
+    p_wadd = w_sub.add_parser("add")
+    p_wadd.add_argument("--topic", required=True)
+    p_wadd.add_argument("--kind", default="arxiv", choices=["arxiv", "github", "hn", "question"])
+    p_wadd.add_argument("--query", default="")
+    p_wadd.add_argument("--interval-min", type=int, default=120)
+    w_sub.add_parser("check")
+
+    p_fs = sub.add_parser("feishu", help="Read-only Feishu ingestion")
+    fs_sub = p_fs.add_subparsers(dest="fs_cmd", required=True)
+    p_fsync = fs_sub.add_parser("sync")
+    p_fsync.add_argument("--query", default="")
+    p_fsync.add_argument("--chat-id", default="")
+    p_fsync.add_argument("--at-me", action="store_true")
+    fs_sub.add_parser("list")
+
+    sub.add_parser("memory", help="Read shared long-term memory wiki index")
+
+    p_spk = sub.add_parser("speak", help="Push a proactive DOT message into the Main Agent stream")
+    p_spk.add_argument("--kind", default="proactive")
+    p_spk.add_argument("--title", default="Personal Agent 主动提醒")
+    p_spk.add_argument("--text", required=True)
+
+    p_node = sub.add_parser("node", help="Manage & execute commands on remote Worker nodes (e.g. MacBook)")
+    node_sub = p_node.add_subparsers(dest="node_cmd", required=True)
+    node_sub.add_parser("list", help="List all local and remote worker nodes")
+    p_ntok = node_sub.add_parser("token-create", help="Create a pairing token for a new Worker node")
+    p_ntok.add_argument("--name", required=True, help="Display name, e.g. macbook-m4-pro")
+    p_ntok.add_argument("--master-url", default="", help="Override Master URL shown in setup commands")
+    p_nrev = node_sub.add_parser("revoke", help="Revoke & disconnect a Worker node")
+    p_nrev.add_argument("node_id")
+    p_nscan = node_sub.add_parser("rescan", help="Ask an online Worker node to re-scan local CLIs")
+    p_nscan.add_argument("node_id")
+    p_nexec = node_sub.add_parser("exec", help="Execute a command on an online Worker node")
+    p_nexec.add_argument("node_id", help="Node ID or name (e.g. macbook-m4-pro)")
+    p_nexec.add_argument("--cwd", default="", help="Remote working directory")
+    p_nexec.add_argument("--timeout", type=float, default=120.0, help="Timeout in seconds")
+    p_nexec.add_argument("--shell", action="store_true", help="Run via shell (requires worker --policy prompt/full)")
+    p_nexec.add_argument("--async", dest="is_async", action="store_true", help="Return immediately with job_id")
+    p_nexec.add_argument("argv", nargs=argparse.REMAINDER, help="Command & args (prefix with --)")
+    p_npush = node_sub.add_parser("push", help="Upload a small file (<=10MB) to a Worker node")
+    p_npush.add_argument("node_id")
+    p_npush.add_argument("local_path")
+    p_npush.add_argument("remote_path")
+    p_npull = node_sub.add_parser("pull", help="Download a small file (<=10MB) from a Worker node")
+    p_npull.add_argument("node_id")
+    p_npull.add_argument("remote_path")
+    p_npull.add_argument("local_path")
+    p_njobs = node_sub.add_parser("jobs", help="List recent Worker jobs")
+    p_njobs.add_argument("--node", default="")
+    p_njobs.add_argument("--limit", type=int, default=20)
+    p_ncan = node_sub.add_parser("cancel", help="Cancel a running Worker job")
+    p_ncan.add_argument("job_id")
+
+    p_pwd = sub.add_parser("passwd", help="Set or update the Miko Web login passphrase")
+    p_pwd.add_argument("--password", default="", help="New passphrase (omit to prompt securely)")
+
+    p_init = sub.add_parser("init", help="Initialize Miko config file and login passphrase")
+    p_init.add_argument("--password", default="", help="Optional login passphrase")
+
+    args = parser.parse_args()
+
+    if args.cmd in ("passwd", "init"):
+        from auth import save_new_password
+        from config import get_config_path, save_config_patch
+        if args.cmd == "init" and not get_config_path().is_file():
+            save_config_patch({})
+            print(f"Created config: {get_config_path()}")
+        pwd = args.password
+        if not pwd:
+            pwd = getpass.getpass("Enter new Miko passphrase (min 6 chars): ").strip()
+            pwd2 = getpass.getpass("Confirm passphrase: ").strip()
+            if pwd != pwd2:
+                print("Passphrases do not match.", file=sys.stderr)
+                sys.exit(1)
+        if len(pwd) < 6:
+            print("Passphrase must be at least 6 characters.", file=sys.stderr)
+            sys.exit(1)
+        auth_file = STATE_DIR / "data" / "auth.json"
+        sv = save_new_password(auth_file, pwd)
+        print(f"Passphrase saved to {auth_file} (session_version={sv}).")
+        return
+
+    if args.cmd == "dispatch":
+        res = call_api(
+            "POST",
+            "/api/dispatch",
+            {
+                "cli_type": args.cli,
+                "purpose": args.purpose,
+                "project_prefix": args.project,
+                "cwd": args.cwd,
+                "title": args.title,
+                "model_id": args.model or None,
+                "prompt": args.prompt,
+            },
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.cmd == "sessions":
+        q = urllib.parse.urlencode({"status": args.status, "cli": args.cli})
+        res = call_api("GET", f"/api/conversations?{q}")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.cmd == "session-output":
+        res = call_api("GET", f"/api/conversations/{args.conv_id}?limit=10")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.cmd == "todo":
+        if args.todo_cmd == "list":
+            print(json.dumps(call_api("GET", "/api/todos"), ensure_ascii=False, indent=2))
+        elif args.todo_cmd == "add":
+            res = call_api(
+                "POST",
+                "/api/todos",
+                {
+                    "title": args.title,
+                    "purpose": args.purpose,
+                    "project_prefix": args.project,
+                    "cli_type": args.cli,
+                    "cwd": args.cwd,
+                    "summary": args.summary,
+                },
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif args.todo_cmd == "update":
+            body = {}
+            if args.status:
+                body["status"] = args.status
+            if args.progress is not None:
+                body["progress"] = args.progress
+            if args.summary is not None:
+                body["summary"] = args.summary
+            print(json.dumps(call_api("PATCH", f"/api/todos/{args.todo_id}", body), ensure_ascii=False, indent=2))
+    elif args.cmd == "watch":
+        if args.watch_cmd == "list":
+            print(json.dumps(call_api("GET", "/api/radar"), ensure_ascii=False, indent=2))
+        elif args.watch_cmd == "add":
+            res = call_api(
+                "POST",
+                "/api/radar/watches",
+                {"topic": args.topic, "kind": args.kind, "query": args.query or args.topic, "interval_min": args.interval_min},
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif args.watch_cmd == "check":
+            print(json.dumps(call_api("POST", "/api/radar/check", {"speak": True}), ensure_ascii=False, indent=2))
+    elif args.cmd == "feishu":
+        if args.fs_cmd == "sync":
+            res = call_api(
+                "POST",
+                "/api/feishu/sync",
+                {"query": args.query, "chat_id": args.chat_id, "is_at_me": args.at_me, "notify_main": True},
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif args.fs_cmd == "list":
+            print(json.dumps(call_api("GET", "/api/feishu/messages"), ensure_ascii=False, indent=2))
+    elif args.cmd == "memory":
+        if WIKI_INDEX.is_file():
+            print(WIKI_INDEX.read_text(encoding="utf-8", errors="replace"))
+        else:
+            print("Shared memory wiki not found.")
+    elif args.cmd == "speak":
+        res = call_api("POST", "/api/main/speak", {"kind": args.kind, "title": args.title, "text": args.text})
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.cmd == "node":
+        import base64
+        if args.node_cmd == "list":
+            print(json.dumps(call_api("GET", "/api/nodes"), ensure_ascii=False, indent=2))
+        elif args.node_cmd == "token-create":
+            payload = {"name": args.name}
+            if args.master_url:
+                payload["master_url"] = args.master_url
+            print(json.dumps(call_api("POST", "/api/nodes/tokens", payload), ensure_ascii=False, indent=2))
+        elif args.node_cmd == "revoke":
+            print(json.dumps(call_api("DELETE", f"/api/nodes/{urllib.parse.quote(args.node_id)}"), ensure_ascii=False, indent=2))
+        elif args.node_cmd == "rescan":
+            res = call_api("POST", f"/api/nodes/{urllib.parse.quote(args.node_id)}/exec", {"kind": "rescan", "wait": True, "timeout": 30})
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif args.node_cmd == "exec":
+            argv = list(args.argv or [])
+            if argv and argv[0] == "--":
+                argv = argv[1:]
+            if not argv:
+                print(json.dumps({"ok": False, "error": "Missing command after --"}, ensure_ascii=False), file=sys.stderr)
+                sys.exit(2)
+            body = {
+                "kind": "exec",
+                "cwd": args.cwd,
+                "timeout": args.timeout,
+                "wait": not args.is_async,
+                "shell": bool(args.shell),
+            }
+            if args.shell:
+                body["command"] = " ".join(argv)
+            else:
+                body["argv"] = argv
+            res = call_api("POST", f"/api/nodes/{urllib.parse.quote(args.node_id)}/exec", body, timeout=max(30.0, args.timeout + 20.0))
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            job = res.get("job") if isinstance(res, dict) else None
+            if isinstance(job, dict) and job.get("status") not in ("done", "queued", "running"):
+                sys.exit(1)
+        elif args.node_cmd == "push":
+            src = pathlib.Path(args.local_path).expanduser().resolve()
+            if not src.is_file():
+                print(json.dumps({"ok": False, "error": f"Local file not found: {src}"}, ensure_ascii=False), file=sys.stderr)
+                sys.exit(1)
+            b64 = base64.b64encode(src.read_bytes()).decode("ascii")
+            res = call_api(
+                "POST",
+                f"/api/nodes/{urllib.parse.quote(args.node_id)}/exec",
+                {"kind": "file_write", "path": args.remote_path, "content_b64": b64, "wait": True, "timeout": 60},
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif args.node_cmd == "pull":
+            res = call_api(
+                "POST",
+                f"/api/nodes/{urllib.parse.quote(args.node_id)}/exec",
+                {"kind": "file_read", "path": args.remote_path, "wait": True, "timeout": 60},
+            )
+            job = (res or {}).get("job") or {}
+            extra = job.get("extra") or {}
+            b64 = extra.get("content_b64")
+            if not b64:
+                print(json.dumps(res, ensure_ascii=False, indent=2), file=sys.stderr)
+                sys.exit(1)
+            dst = pathlib.Path(args.local_path).expanduser().resolve()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            raw = base64.b64decode(b64.encode("ascii"))
+            dst.write_bytes(raw)
+            print(json.dumps({"ok": True, "local_path": str(dst), "size_bytes": len(raw), "job_id": job.get("id")}, ensure_ascii=False, indent=2))
+        elif args.node_cmd == "jobs":
+            q = urllib.parse.urlencode({"node_id": args.node, "limit": args.limit})
+            print(json.dumps(call_api("GET", f"/api/nodes/jobs?{q}"), ensure_ascii=False, indent=2))
+        elif args.node_cmd == "cancel":
+            print(json.dumps(call_api("POST", f"/api/nodes/jobs/{urllib.parse.quote(args.job_id)}/cancel", {}), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

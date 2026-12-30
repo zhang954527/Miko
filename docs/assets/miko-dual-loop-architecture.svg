@@ -1,0 +1,309 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 760" width="1240" height="760" role="img" aria-labelledby="miko-arch-title miko-arch-desc">
+  <title id="miko-arch-title">Miko Full-Duplex Dual-Loop Architecture</title>
+  <desc id="miko-arch-desc">Publication-style system architecture diagram of Miko showing the non-blocking System-1 fast conversational loop, intent routing into five execution lanes, System-2 asynchronous parallel CLI orchestration across local and remote workers, and real-time WebSocket feedback into the user surface and shared blackboard.</desc>
+
+  <defs>
+    <style>
+      .f-sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .f-mono { font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+      .title-main { font-size: 22px; font-weight: 700; fill: #1c1917; letter-spacing: -0.02em; }
+      .title-sub  { font-size: 12.5px; font-weight: 450; fill: #57534e; }
+      .sec-kicker { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; }
+      .box-title  { font-size: 13px; font-weight: 650; fill: #1c1917; }
+      .box-sub    { font-size: 11px; font-weight: 450; fill: #57534e; }
+      .chip-txt   { font-size: 10.5px; font-weight: 600; }
+      .lbl-edge   { font-size: 10.5px; font-weight: 600; fill: #44403c; }
+      .lbl-tiny   { font-size: 10px; font-weight: 500; fill: #78716c; }
+    </style>
+
+    <!-- Subtle warm dot grid pattern -->
+    <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.85" fill="#d6cfc5" opacity="0.55" />
+    </pattern>
+
+    <!-- Soft elevation shadows -->
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#1c1917" flood-opacity="0.06" />
+    </filter>
+    <filter id="pill-shadow" x="-8%" y="-10%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#1c1917" flood-opacity="0.05" />
+    </filter>
+
+    <!-- Clean directional arrow markers -->
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d95838" />
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563eb" />
+    </marker>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4f46e5" />
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669" />
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706" />
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#64748b" />
+    </marker>
+  </defs>
+
+  <!-- Outer Editorial Paper Frame (looks crisp on both GitHub Light and Dark themes) -->
+  <rect x="4" y="4" width="1232" height="752" rx="20" fill="#faf8f4" stroke="#e5dfd5" stroke-width="1.5" />
+  <rect x="16" y="16" width="1208" height="728" rx="14" fill="url(#dot-grid)" opacity="0.65" />
+
+  <!-- ==================== TOP HEADER & LEGEND ==================== -->
+  <g transform="translate(34, 28)">
+    <!-- Minimalist Miko Mochi-Star Emblem -->
+    <rect x="0" y="2" width="42" height="42" rx="12" fill="#f7dfd0" stroke="#ebc7b2" stroke-width="1.2" />
+    <ellipse cx="21" cy="25" rx="13" ry="10.5" fill="#fffaf6" stroke="#d95838" stroke-width="1.3" />
+    <circle cx="16.5" cy="23.5" r="1.5" fill="#1c1917" />
+    <circle cx="25.5" cy="23.5" r="1.5" fill="#1c1917" />
+    <path d="M 18.8 27 Q 21 29.2 23.2 27" fill="none" stroke="#1c1917" stroke-width="1.3" stroke-linecap="round" />
+    <path d="M 32.5 8.5 L 33.8 11.7 L 37 13 L 33.8 14.3 L 32.5 17.5 L 31.2 14.3 L 28 13 L 31.2 11.7 Z" fill="#d95838" />
+
+    <text x="56" y="22" class="f-sans title-main">Miko Full-Duplex Dual-Loop Architecture</text>
+    <text x="56" y="41" class="f-sans title-sub">Non-Blocking System-1 Conversation · Deterministic Intent Routing · Parallel System-2 Multi-Node Execution</text>
+
+    <!-- Legend pills on top right -->
+    <g transform="translate(722, 6)">
+      <rect x="0" y="0" width="218" height="32" rx="16" fill="#fff3ee" stroke="#f2c4b3" stroke-width="1.1" filter="url(#pill-shadow)" />
+      <circle cx="16" cy="16" r="5" fill="#d95838" />
+      <text x="28" y="19.5" class="f-sans chip-txt" fill="#b93e20">System-1 · Fast Loop (&lt; 1s, 0 tools)</text>
+
+      <rect x="228" y="0" width="222" height="32" rx="16" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.1" filter="url(#pill-shadow)" />
+      <circle cx="244" cy="16" r="5" fill="#2563eb" />
+      <text x="256" y="19.5" class="f-sans chip-txt" fill="#1d4ed8">System-2 · Async Parallel Execution</text>
+    </g>
+  </g>
+
+  <!-- Subtle divider line -->
+  <line x1="34" y1="88" x2="1206" y2="88" stroke="#e5dfd5" stroke-width="1" />
+
+  <!-- ==================== COLUMN 1: USER & SURFACES ==================== -->
+  <g transform="translate(34, 110)">
+    <rect x="0" y="0" width="196" height="536" rx="16" fill="#ffffff" stroke="#e2dcd3" stroke-width="1.3" filter="url(#card-shadow)" />
+    <text x="16" y="25" class="f-sans sec-kicker" fill="#78716c">CLIENT SURFACES</text>
+
+    <!-- User Card -->
+    <rect x="14" y="40" width="168" height="106" rx="12" fill="#faf8f4" stroke="#e5dfd5" stroke-width="1.1" />
+    <circle cx="38" cy="67" r="13" fill="#fff1eb" stroke="#f2c4b3" stroke-width="1.1" />
+    <circle cx="38" cy="63.5" r="4" fill="#d95838" />
+    <path d="M 31 74 C 31.8 69.8 44.2 69.8 45 74" fill="#d95838" />
+    <text x="58" y="64" class="f-sans box-title">User (Always Live)</text>
+    <text x="58" y="80" class="f-sans box-sub">Zero input blocking</text>
+    <text x="24" y="106" class="f-sans box-sub">• Ask, interrupt, or steer</text>
+    <text x="24" y="122" class="f-sans box-sub">  mid-flight at any moment</text>
+    <text x="24" y="138" class="f-sans box-sub">• Raw prompt forwarded 1:1</text>
+
+    <!-- Surface Chips -->
+    <rect x="14" y="162" width="168" height="96" rx="12" fill="#ffffff" stroke="#e5dfd5" stroke-width="1.1" />
+    <text x="26" y="183" class="f-sans box-title">Multi-Device UI</text>
+    <rect x="24" y="194" width="148" height="22" rx="6" fill="#f5f3ef" />
+    <text x="34" y="209" class="f-sans box-sub" fill="#292524">Desktop Web · Mobile PWA</text>
+    <rect x="24" y="222" width="148" height="22" rx="6" fill="#f5f3ef" />
+    <text x="34" y="237" class="f-sans box-sub" fill="#292524">8 UI Languages · 3 Themes</text>
+
+    <!-- IM Cadence & Inbox Box -->
+    <rect x="14" y="274" width="168" height="122" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.1" />
+    <text x="26" y="295" class="f-sans box-title" fill="#166534">Non-Intrusive Delivery</text>
+    <text x="26" y="314" class="f-sans box-sub" fill="#15803d">• Organic IM cadence:</text>
+    <text x="34" y="330" class="f-mono lbl-tiny" fill="#166534">Sent → Read → Stream</text>
+    <text x="26" y="349" class="f-sans box-sub" fill="#15803d">• Docked Task Inbox</text>
+    <text x="26" y="365" class="f-sans box-sub" fill="#15803d">• Cross-device read sync</text>
+    <text x="26" y="381" class="f-sans box-sub" fill="#15803d">• 1-click Promote &amp; Reader</text>
+
+    <!-- Terminal Two-Way Sync Box -->
+    <rect x="14" y="412" width="168" height="108" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1" />
+    <text x="26" y="433" class="f-sans box-title">Native Terminal Sync</text>
+    <text x="26" y="452" class="f-sans box-sub">Start in local terminal,</text>
+    <text x="26" y="468" class="f-sans box-sub">continue on phone or web</text>
+    <text x="26" y="484" class="f-sans box-sub">with live two-way history</text>
+    <text x="26" y="500" class="f-mono lbl-tiny" fill="#475569">agy · codex · claude</text>
+  </g>
+
+  <!-- ==================== LOOP 1: SYSTEM-1 FRONTDESK & ROUTER ==================== -->
+  <g transform="translate(268, 110)">
+    <rect x="0" y="0" width="938" height="238" rx="16" fill="#fff8f5" stroke="#f2c4b3" stroke-width="1.4" filter="url(#card-shadow)" />
+    <rect x="16" y="13" width="8" height="8" rx="4" fill="#d95838" />
+    <text x="32" y="21" class="f-sans sec-kicker" fill="#b93e20">LOOP 1 · SYSTEM-1 FRONTDESK &amp; INTENT ROUTER (INSTANT CONVERSATION · ZERO TOOL BLOCKING)</text>
+
+    <!-- Stage 1: Context Snapshot -->
+    <rect x="18" y="38" width="212" height="180" rx="12" fill="#ffffff" stroke="#f1d3c7" stroke-width="1.15" />
+    <text x="32" y="60" class="f-sans box-title">1. Live World State</text>
+    <text x="32" y="76" class="f-mono lbl-tiny" fill="#b93e20">&lt;dot_world_state&gt;</text>
+    <line x1="32" y1="86" x2="214" y2="86" stroke="#f5e6df" stroke-width="1" />
+    <text x="32" y="104" class="f-sans box-sub">• Active background jobs</text>
+    <text x="32" y="122" class="f-sans box-sub">• Recent task summaries</text>
+    <text x="32" y="140" class="f-sans box-sub">• Pinned &amp; active sessions</text>
+    <text x="32" y="158" class="f-sans box-sub">• Connected worker CLIs</text>
+    <text x="32" y="176" class="f-sans box-sub">• Shared Wiki index pointer</text>
+    <rect x="32" y="188" width="182" height="20" rx="6" fill="#fff3ee" />
+    <text x="41" y="201.5" class="f-mono lbl-tiny" fill="#b93e20">In-memory snapshot · ~2 ms</text>
+
+    <!-- Arrow Stage 1 -> Stage 2 -->
+    <line x1="230" y1="128" x2="262" y2="128" stroke="#d95838" stroke-width="1.8" marker-end="url(#arr-coral)" />
+
+    <!-- Stage 2: Streaming Frontdesk LLM -->
+    <rect x="268" y="38" width="256" height="180" rx="12" fill="#ffffff" stroke="#ebb9a5" stroke-width="1.35" filter="url(#pill-shadow)" />
+    <text x="284" y="60" class="f-sans box-title">2. Streaming Frontdesk</text>
+    <rect x="444" y="45" width="66" height="20" rx="10" fill="#fff1eb" stroke="#f2c4b3" stroke-width="1" />
+    <text x="453" y="58.5" class="f-mono lbl-tiny" fill="#b93e20">0 tools</text>
+    <text x="284" y="79" class="f-sans box-sub">Pure prose streaming + optional action tag</text>
+    <line x1="284" y1="90" x2="508" y2="90" stroke="#f5e6df" stroke-width="1" />
+
+    <!-- Streaming output snippet box -->
+    <rect x="284" y="100" width="224" height="50" rx="8" fill="#faf8f4" stroke="#e7dfd5" stroke-width="1" />
+    <text x="294" y="118" class="f-sans box-sub" fill="#292524">1. Streams instant reply to user UI</text>
+    <text x="294" y="137" class="f-mono lbl-tiny" fill="#b93e20">2. Optional &lt;dot_action&gt;{route}&lt;/&gt;</text>
+
+    <rect x="284" y="162" width="224" height="44" rx="8" fill="#fff7f3" stroke="#f4d4c6" stroke-width="1" />
+    <text x="294" y="179" class="f-sans box-sub" fill="#9a3412">Zero prompt rewriting on dispatch:</text>
+    <text x="294" y="195" class="f-sans box-sub" fill="#9a3412">verbatim user text + images forwarded</text>
+
+    <!-- Arrow Stage 2 -> Stage 3 -->
+    <line x1="524" y1="128" x2="556" y2="128" stroke="#d95838" stroke-width="1.8" marker-end="url(#arr-coral)" />
+
+    <!-- Stage 3: Deterministic 5-Lane Intent Router -->
+    <rect x="562" y="38" width="358" height="180" rx="12" fill="#ffffff" stroke="#e2dcd3" stroke-width="1.2" />
+    <text x="576" y="59" class="f-sans box-title">3. Deterministic 5-Lane Intent Router</text>
+
+    <!-- Lane 1: Direct Reply -->
+    <rect x="576" y="70" width="330" height="24" rx="7" fill="#fff1eb" stroke="#f2c4b3" stroke-width="1" />
+    <text x="586" y="85.5" class="f-mono chip-txt" fill="#b93e20">direct_reply</text>
+    <text x="706" y="85.5" class="f-sans box-sub" fill="#57534e">Chat / Q&amp;A / status → instant</text>
+
+    <!-- Lane 2: Invisible Background Lookup -->
+    <rect x="576" y="99" width="330" height="24" rx="7" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+    <text x="586" y="114.5" class="f-mono chip-txt" fill="#1d4ed8">spawn_bg_job</text>
+    <text x="706" y="114.5" class="f-sans box-sub" fill="#57534e">Fast read-only lookup (hidden)</text>
+
+    <!-- Lane 3: New Isolated Session -->
+    <rect x="576" y="128" width="330" height="24" rx="7" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1" />
+    <text x="586" y="143.5" class="f-mono chip-txt" fill="#4338ca">dispatch_session</text>
+    <text x="706" y="143.5" class="f-sans box-sub" fill="#57534e">Code / debug → Git Worktree</text>
+
+    <!-- Lane 4: Continue Existing Session -->
+    <rect x="576" y="157" width="330" height="24" rx="7" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+    <text x="586" y="172.5" class="f-mono chip-txt" fill="#047857">continue_session</text>
+    <text x="706" y="172.5" class="f-sans box-sub" fill="#57534e">Reuse active / pinned session</text>
+
+    <!-- Lane 5: Steer / Cancel -->
+    <rect x="576" y="186" width="330" height="24" rx="7" fill="#fffbeb" stroke="#fde68a" stroke-width="1" />
+    <text x="586" y="201.5" class="f-mono chip-txt" fill="#b45309">steer / cancel</text>
+    <text x="706" y="201.5" class="f-sans box-sub" fill="#57534e">Interrupt, append, or stop</text>
+  </g>
+
+  <!-- ==================== LOOP 2: SYSTEM-2 ASYNC EXECUTION PLANE ==================== -->
+  <g transform="translate(268, 384)">
+    <rect x="0" y="0" width="938" height="262" rx="16" fill="#f4f7fc" stroke="#c8d8f0" stroke-width="1.4" filter="url(#card-shadow)" />
+    <rect x="16" y="13" width="8" height="8" rx="4" fill="#2563eb" />
+    <text x="32" y="21" class="f-sans sec-kicker" fill="#1d4ed8">LOOP 2 · SYSTEM-2 ASYNC ORCHESTRATION &amp; UNIFIED WORKER EXECUTION PLANE (PARALLEL · ISOLATED)</text>
+
+    <!-- Left Sub-Panel: Hub Orchestrator & Core Engines -->
+    <rect x="18" y="38" width="424" height="206" rx="12" fill="#ffffff" stroke="#d5e1f3" stroke-width="1.2" />
+    <text x="32" y="60" class="f-sans box-title">Hub Control Plane &amp; Scheduler</text>
+    <text x="428" y="60" text-anchor="end" class="f-mono lbl-tiny" fill="#2563eb">SQLite WAL · Concurrency</text>
+    <line x1="32" y1="70" x2="428" y2="70" stroke="#edf2fa" stroke-width="1" />
+
+    <!-- 2x2 capability grid inside Hub -->
+    <rect x="32" y="82" width="192" height="70" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" />
+    <text x="43" y="101" class="f-sans box-title" style="font-size:12px;">Parallel Turn Queue</text>
+    <text x="43" y="118" class="f-sans box-sub">Queue vs. Steer modes</text>
+    <text x="43" y="134" class="f-sans box-sub">Up to 24 concurrent CLIs</text>
+
+    <rect x="234" y="82" width="194" height="70" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" />
+    <text x="245" y="101" class="f-sans box-title" style="font-size:12px;">Git Worktree &amp; Diff</text>
+    <text x="245" y="118" class="f-sans box-sub">Auto isolated branch / dir</text>
+    <text x="245" y="134" class="f-sans box-sub">Line-level Diff &amp; PR/MR</text>
+
+    <rect x="32" y="162" width="192" height="68" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" />
+    <text x="43" y="181" class="f-sans box-title" style="font-size:12px;">Compiled Memory Wiki</text>
+    <text x="43" y="198" class="f-sans box-sub">Cross-CLI SessionStart Hook</text>
+    <text x="43" y="214" class="f-sans box-sub">Scheduled Curator &amp; Linter</text>
+
+    <rect x="234" y="162" width="194" height="68" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" />
+    <text x="245" y="181" class="f-sans box-title" style="font-size:12px;">Proactive Radar &amp; TODO</text>
+    <text x="245" y="198" class="f-sans box-sub">arXiv / GitHub / HN tracker</text>
+    <text x="245" y="214" class="f-sans box-sub">Unified TODO &amp; Issue sync</text>
+
+    <!-- Bidirectional arrow Hub <-> Unified Workers (generous 68px channel, zero label clip!) -->
+    <line x1="444" y1="126" x2="504" y2="126" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)" />
+    <line x1="508" y1="154" x2="448" y2="154" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+    <text x="476" y="117" text-anchor="middle" class="f-mono lbl-tiny" fill="#1d4ed8">dispatch</text>
+    <text x="476" y="172" text-anchor="middle" class="f-mono lbl-tiny" fill="#047857">stream</text>
+
+    <!-- Right Sub-Panel: Unified Execution Nodes -->
+    <rect x="512" y="38" width="408" height="206" rx="12" fill="#ffffff" stroke="#d5e1f3" stroke-width="1.2" />
+    <text x="526" y="60" class="f-sans box-title">Unified Worker Nodes (Native CLI Harness Intact)</text>
+    <line x1="526" y1="70" x2="906" y2="70" stroke="#edf2fa" stroke-width="1" />
+
+    <!-- LocalWorker -->
+    <rect x="526" y="82" width="380" height="72" rx="9" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.1" />
+    <text x="538" y="102" class="f-sans box-title" style="font-size:12px;" fill="#1e3a8a">LocalWorker (In-Process · Optional --no-local-worker)</text>
+    <text x="538" y="120" class="f-sans box-sub" fill="#1e40af">Runs official CLIs on Hub host with full MCP, Skills, Hooks &amp; Approvals</text>
+    <rect x="538" y="129" width="84" height="18" rx="5" fill="#ffffff" stroke="#bfdbfe" />
+    <text x="580" y="141.5" text-anchor="middle" class="f-mono lbl-tiny" fill="#1d4ed8">Claude Code</text>
+    <rect x="628" y="129" width="56" height="18" rx="5" fill="#ffffff" stroke="#bfdbfe" />
+    <text x="656" y="141.5" text-anchor="middle" class="f-mono lbl-tiny" fill="#1d4ed8">Codex</text>
+    <rect x="690" y="129" width="84" height="18" rx="5" fill="#ffffff" stroke="#bfdbfe" />
+    <text x="732" y="141.5" text-anchor="middle" class="f-mono lbl-tiny" fill="#1d4ed8">Antigravity</text>
+    <rect x="780" y="129" width="114" height="18" rx="5" fill="#ffffff" stroke="#bfdbfe" />
+    <text x="837" y="141.5" text-anchor="middle" class="f-mono lbl-tiny" fill="#1d4ed8">Custom / Proxy</text>
+
+    <!-- Remote Workers -->
+    <rect x="526" y="164" width="380" height="68" rx="9" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.1" />
+    <text x="538" y="184" class="f-sans box-title" style="font-size:12px;" fill="#065f46">Remote Workers (pa_worker.py · Zero-Dep Stdlib)</text>
+    <text x="538" y="201" class="f-sans box-sub" fill="#047857">MacBook · Linux GPU Box · Outbound WebSocket (no open ports)</text>
+    <text x="538" y="218" class="f-mono lbl-tiny" fill="#065f46">Auto CLI Discovery · Allowlist · OS Approval · Audit Logs</text>
+  </g>
+
+  <!-- ==================== BOTTOM RETURN EVENT BUS ==================== -->
+  <g transform="translate(34, 672)">
+    <rect x="0" y="0" width="1172" height="58" rx="13" fill="#ffffff" stroke="#ccebd9" stroke-width="1.3" filter="url(#card-shadow)" />
+    <rect x="14" y="13" width="154" height="32" rx="9" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+    <circle cx="30" cy="29" r="4.5" fill="#059669" />
+    <text x="41" y="33" class="f-sans chip-txt" fill="#047857">Real-Time Return Bus</text>
+
+    <text x="184" y="25" class="f-sans box-title" style="font-size:12px;">Structured Result Callback &amp; Multi-Device State Sync (WebSocket + SQLite WAL)</text>
+    <text x="184" y="43" class="f-sans box-sub">Completed jobs push concise summary cards → update Docked Task Inbox (cross-device read/unread sync) → refresh System-1 World State</text>
+
+    <rect x="1010" y="15" width="146" height="28" rx="8" fill="#faf8f4" stroke="#e5dfd5" stroke-width="1" />
+    <text x="1024" y="32.5" class="f-mono lbl-tiny" fill="#44403c">Zero-Flicker · 60fps</text>
+  </g>
+
+  <!-- ==================== INTER-MODULE ROUTING ARROWS ==================== -->
+  <!-- User -> System-1 World State (Outgoing User Message) -->
+  <path d="M 230 198 L 280 198" fill="none" stroke="#d95838" stroke-width="2.2" marker-end="url(#arr-coral)" />
+  <rect x="233" y="176" width="38" height="16" rx="4" fill="#faf8f4" />
+  <text x="236" y="187.5" class="f-mono lbl-tiny" fill="#b93e20">input</text>
+
+  <!-- System-1 Streaming Reply -> User (Immediate Stream Return) -->
+  <path d="M 536 328 L 536 356 L 236 356" fill="none" stroke="#d95838" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arr-coral)" />
+  <rect x="292" y="346" width="218" height="19" rx="6" fill="#fff3ee" stroke="#f2c4b3" stroke-width="0.9" />
+  <text x="302" y="359" class="f-sans lbl-tiny" fill="#b93e20">Instant streaming reply (never waits)</text>
+
+  <!-- Router -> System-2 Hub (Async Dispatch Lanes: lands cleanly on top border of Loop 2 with zero text crossing!) -->
+  <path d="M 944 328 L 944 356 L 760 356 L 760 378" fill="none" stroke="#2563eb" stroke-width="2.1" marker-end="url(#arr-blue)" />
+  <rect x="626" y="346" width="268" height="19" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="0.9" />
+  <text x="760" y="359" text-anchor="middle" class="f-sans lbl-tiny" fill="#1d4ed8">Async dispatch: bg_job / session / continue</text>
+
+  <!-- Router -> System-2 Hub (Steer / Cancel control path) -->
+  <path d="M 1095 328 L 1095 378" fill="none" stroke="#d97706" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-amber)" />
+  <rect x="1032" y="346" width="126" height="19" rx="6" fill="#fffbeb" stroke="#fde68a" stroke-width="0.9" />
+  <text x="1095" y="359" text-anchor="middle" class="f-sans lbl-tiny" fill="#b45309">steer / cancel signal</text>
+
+  <!-- System-2 -> Bottom Return Bus -->
+  <path d="M 738 646 L 738 666" fill="none" stroke="#059669" stroke-width="2.1" marker-end="url(#arr-emerald)" />
+  <path d="M 982 646 L 982 666" fill="none" stroke="#059669" stroke-width="2.1" marker-end="url(#arr-emerald)" />
+
+  <!-- Bottom Return Bus -> User Client Surface (Proactive Delivery) -->
+  <path d="M 132 672 L 132 652" fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-emerald)" />
+
+  <!-- Bottom Return Bus -> System-1 World State Feedback Loop (left channel) -->
+  <path d="M 252 672 L 252 260 L 280 260" fill="none" stroke="#059669" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-emerald)" />
+  <rect x="236" y="512" width="32" height="54" rx="6" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="0.9" />
+  <text x="255" y="539" text-anchor="middle" class="f-mono lbl-tiny" fill="#047857" transform="rotate(-90 255 539)">sync</text>
+</svg>

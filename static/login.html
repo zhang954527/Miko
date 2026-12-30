@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Sign in · Miko</title>
+  <meta name="theme-color" content="#0c0d10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Miko" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/static/favicon-64.png?v=4" sizes="64x64" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=4" />
+  <style>
+    :root {
+      --bg: #0c0d10;
+      --surface: #14151a;
+      --border: rgba(255, 255, 255, 0.1);
+      --text-strong: #ffffff;
+      --text: #cfd3da;
+      --text-muted: #8a8f9a;
+      --blue: #8ab4f8;
+      --blue-light: #a8c7fa;
+      --red: #f28b82;
+      --mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh;
+      background: var(--bg); color: var(--text); font-family: var(--sans);
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; -webkit-font-smoothing: antialiased;
+    }
+    .glow {
+      position: fixed; width: 460px; height: 460px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(138, 180, 248, 0.13) 0%, rgba(192, 132, 252, 0.06) 45%, transparent 70%);
+      filter: blur(42px); pointer-events: none;
+    }
+    .lang-bar {
+      position: fixed; top: 16px; right: 16px; z-index: 5;
+    }
+    .lang-select {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 6px 10px; font-size: 12.5px; font-family: inherit;
+      cursor: pointer; outline: none;
+    }
+    .card {
+      position: relative;
+      width: min(410px, 92vw);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 28px 26px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      text-align: center;
+    }
+    .logo-img {
+      width: 64px; height: 64px; margin: 0 auto 14px; display: block;
+      filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.36));
+    }
+    h1 {
+      margin: 0 0 6px; font-size: 20px; font-weight: 600;
+      letter-spacing: -0.02em; color: var(--text-strong);
+    }
+    .sub {
+      margin: 0 0 22px; font-size: 13px; color: var(--text-muted); line-height: 1.5;
+    }
+    .form { display: flex; flex-direction: column; gap: 11px; text-align: left; }
+    .input {
+      width: 100%; background: #0c0d10; border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text-strong); border-radius: 11px; padding: 12px 14px;
+      font-size: 15px; outline: none; font-family: inherit;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .input:focus {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(138, 180, 248, 0.15);
+    }
+    .btn {
+      width: 100%; padding: 11px 16px; border: none; border-radius: 11px;
+      background: var(--blue); color: #0b1018; font-size: 14.5px; font-weight: 600;
+      cursor: pointer; font-family: inherit;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { background: var(--blue-light); }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .err {
+      min-height: 18px; font-size: 12.5px; color: var(--red); text-align: center;
+    }
+    .setup-box {
+      text-align: left; background: #0c0d10; border: 1px solid rgba(138, 180, 248, 0.28);
+      border-radius: 12px; padding: 14px 16px; font-size: 12.8px; line-height: 1.55;
+      color: var(--text); margin-bottom: 12px;
+    }
+    .setup-box strong { color: var(--text-strong); display: block; margin-bottom: 4px; }
+    .foot {
+      margin-top: 16px; font-size: 11.5px; color: #636874;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="glow"></div>
+  <div class="lang-bar">
+    <select id="login-lang-select" class="lang-select" aria-label="Language"></select>
+  </div>
+  <div class="card">
+    <img class="logo-img" src="/static/logo-mochi.png?v=4" alt="Miko" />
+    <h1>Miko</h1>
+    <p class="sub" data-i18n="login.sub">Enter your passphrase to unlock Miko (30-day trusted cookie)</p>
+
+    <div id="setup-wrap" class="__SETUP_CLASS__">
+      <div class="setup-box">
+        <strong data-i18n="login.setup_title">First-Run Setup: Create Passphrase</strong>
+        <span data-i18n="login.setup_desc">Protect your terminal, workspace, and connected CLIs by setting a passphrase (min 6 chars), or run `./bin/pa-ctl passwd`.</span>
+      </div>
+      <form id="setup-form" class="form">
+        <input id="setup-pw" class="input" type="password" data-i18n-placeholder="login.pw_placeholder" placeholder="Enter passphrase" autocomplete="new-password" required />
+        <input id="setup-pw2" class="input" type="password" data-i18n-placeholder="login.pw_confirm_placeholder" placeholder="Confirm passphrase" autocomplete="new-password" required />
+        <button id="setup-btn" class="btn" type="submit" data-i18n="login.setup_submit">Save Passphrase &amp; Launch</button>
+        <div id="setup-err" class="err"></div>
+      </form>
+    </div>
+
+    <form id="login-form" class="form __FORM_CLASS__">
+      <input id="pw" class="input" type="password" data-i18n-placeholder="login.pw_placeholder" placeholder="Enter passphrase" autocomplete="current-password" autofocus required />
+      <button id="submit-btn" class="btn" type="submit" data-i18n="login.submit">Sign In</button>
+      <div id="err-msg" class="err"></div>
+    </form>
+
+    <div class="foot">Protected by PBKDF2 + HttpOnly Cookie · Miko</div>
+  </div>
+
+  <script src="/static/i18n.js"></script>
+  <script>
+    const i18n = window.MikoI18n;
+    const langSel = document.getElementById('login-lang-select');
+    if (i18n && langSel) {
+      i18n.SUPPORTED_LANGS.forEach((l) => {
+        const opt = document.createElement('option');
+        opt.value = l.code;
+        opt.textContent = `${l.flag} ${l.native}`;
+        if (l.code === i18n.getLang()) opt.selected = true;
+        langSel.appendChild(opt);
+      });
+      langSel.addEventListener('change', () => i18n.setLang(langSel.value));
+      i18n.applyDom(document);
+    }
+
+    const setupForm = document.getElementById('setup-form');
+    if (setupForm) {
+      setupForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const p1 = document.getElementById('setup-pw').value;
+        const p2 = document.getElementById('setup-pw2').value;
+        const err = document.getElementById('setup-err');
+        const btn = document.getElementById('setup-btn');
+        err.textContent = '';
+        if (p1.length < 6) {
+          err.textContent = i18n ? i18n.t('login.too_short') : 'Min 6 characters';
+          return;
+        }
+        if (p1 !== p2) {
+          err.textContent = i18n ? i18n.t('login.mismatch') : 'Passphrases do not match';
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = i18n ? i18n.t('login.saving') : 'Saving...';
+        try {
+          const res = await fetch('/api/auth/setup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: p1 }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            err.textContent = data.error || 'Setup failed';
+            return;
+          }
+          window.location.replace('/');
+        } catch {
+          err.textContent = 'Network error';
+        } finally {
+          btn.disabled = false;
+          btn.textContent = i18n ? i18n.t('login.setup_submit') : 'Save Passphrase & Launch';
+        }
+      });
+    }
+
+    const form = document.getElementById('login-form');
+    const pw = document.getElementById('pw');
+    const btn = document.getElementById('submit-btn');
+    const err = document.getElementById('err-msg');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        btn.disabled = true;
+        btn.textContent = i18n ? i18n.t('login.verifying') : 'Verifying...';
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: pw.value }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            err.textContent = data.error || 'Sign in failed';
+            pw.select();
+            return;
+          }
+          window.location.replace('/');
+        } catch {
+          err.textContent = 'Network error';
+        } finally {
+          btn.disabled = false;
+          btn.textContent = i18n ? i18n.t('login.submit') : 'Sign In';
+        }
+      });
+    }
+  </script>
+</body>
+</html>

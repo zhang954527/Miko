@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miko-studio"
+version = "0.5.0"
+description = "Always-on, full-duplex personal AI agent orchestrating native CLIs across local and remote machines"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "tornado>=6.4",
+    "terminado>=0.18",
+]
+
+[project.urls]
+Homepage = "https://github.com/zhang954527/Miko"
+Repository = "https://github.com/zhang954527/Miko"
+
+[project.scripts]
+miko-hub = "server:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

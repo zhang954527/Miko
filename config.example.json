@@ -1,0 +1,53 @@
+{
+  "brand_name": "Miko",
+  "default_language": "en",
+  "local_worker": {
+    "enabled": true,
+    "node_id": "local",
+    "name": "",
+    "policy": "full",
+    "workspace_roots": ["~/Code", "~"]
+  },
+  "frontdesk": {
+    "provider": "auto",
+    "cli_type": "agy",
+    "model_id": ""
+  },
+  "llm_provider": {
+    "kind": "",
+    "base_url": "",
+    "api_key": "",
+    "api_key_env": "OPENAI_API_KEY",
+    "model": "gpt-4o-mini"
+  },
+  "network": {
+    "http_proxy": ""
+  },
+  "cli_profiles": {
+    "_example_custom_endpoint": {
+      "enabled": false,
+      "base_cli": "codex",
+      "is_official": false,
+      "name": "Codex · Custom Proxy",
+      "short": "Codex·Proxy",
+      "vendor": "Custom OpenAI-compatible Codex Endpoint",
+      "codex_home": "~/.codex-custom"
+    }
+  },
+  "integrations": {
+    "feishu": {
+      "enabled": "auto"
+    },
+    "memory_wiki": {
+      "root": "~/Documents/miko-memory-wiki"
+    },
+    "radar": {
+      "enabled": true
+    },
+    "worktree": {
+      "base_dir": "",
+      "branch_prefix": "miko/"
+    }
+  },
+  "project_aliases": {}
+}

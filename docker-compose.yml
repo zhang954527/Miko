@@ -1,0 +1,21 @@
+services:
+  miko-hub:
+    build: .
+    container_name: miko-hub
+    ports:
+      - "127.0.0.1:14500:14500"
+    environment:
+      - MIKO_HOST=0.0.0.0
+      - MIKO_PORT=14500
+      - MIKO_STATE_DIR=/data
+      - MIKO_LOCAL_WORKER=0
+      # Optional: enable Radar deep summaries & generic LLM provider
+      # - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    volumes:
+      - miko_data:/data
+    restart: unless-stopped
+
+volumes:
+  miko_data:
