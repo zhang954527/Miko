@@ -248,42 +248,120 @@ def _visible_stream_prefix(full_text):
     return full_text
 
 
+_VALID_DOT_ACTIONS = ("none", "spawn_bg_job", "dispatch_session", "continue_session", "steer_bg_job", "cancel_bg_job")
+_MAX_ACTIONS_PER_TURN = 8
+
+
+def _normalize_action_item(obj):
+    if not isinstance(obj, dict):
+        return None
+    action = str(obj.get("action") or "none").strip().lower()
+    if action not in _VALID_DOT_ACTIONS or action == "none":
+        return None
+    emoji = str(obj.get("emoji") or "").strip()
+    if len(emoji) > 6:
+        emoji = ""
+    job = obj.get("job") if isinstance(obj.get("job"), dict) else {}
+    return {"emoji": emoji, "action": action, "job": job}
+
+
+def _collect_actions_from_payload(payload, out_list, fallback_replies):
+    if isinstance(payload, list):
+        for elem in payload:
+            _collect_actions_from_payload(elem, out_list, fallback_replies)
+        return
+    if not isinstance(payload, dict):
+        return
+    if payload.get("reply"):
+        fallback_replies.append(str(payload.get("reply")).strip())
+    if isinstance(payload.get("actions"), list):
+        for elem in payload["actions"]:
+            item = _normalize_action_item(elem)
+            if item:
+                out_list.append(item)
+        return
+    item = _normalize_action_item(payload)
+    if item:
+        out_list.append(item)
+
+
+def _dedupe_actions(actions):
+    seen = set()
+    out = []
+    for item in actions:
+        act = item["action"]
+        job = item.get("job") or {}
+        key = None
+        if act == "continue_session":
+            cid = str(job.get("conv_id") or "").strip().lower()
+            sq = str(job.get("session_query") or "").strip().lower()
+            if cid:
+                key = (act, "cid", cid)
+            elif sq:
+                key = (act, "sq", sq)
+        elif act in ("steer_bg_job", "cancel_bg_job"):
+            jid = str(job.get("job_id") or "").strip().lower()
+            if jid:
+                key = (act, "jid", jid)
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(item)
+        if len(out) >= _MAX_ACTIONS_PER_TURN:
+            break
+    return out
+
+
 def _parse_frontdesk_json(raw_text):
-    """Extract {reply, emoji, action, job} from either:
-    1. Prose-first + optional trailing `<dot_action>{...}</dot_action>` (streaming protocol), or
+    """Extract {reply, actions, emoji, action, job} from:
+    1. Prose-first + one or more `<dot_action>{...}</dot_action>` or `<dot_action>[{...}, ...]</dot_action>` tags, or
     2. Legacy pure JSON `{"reply": ..., "action": ...}` fallback.
     """
     text = (raw_text or "").strip()
     if not text:
-        return {"reply": "收到，我这就看下。", "emoji": "✨", "action": "none", "job": {}}
+        return {"reply": "收到，我这就看下。", "actions": [], "emoji": "✨", "action": "none", "job": {}}
 
-    # 1. Preferred streaming protocol: direct Markdown prose + optional trailing <dot_action>...</dot_action>
-    m_act = _DOT_ACTION_RE.search(text)
-    if m_act:
-        prose = (text[: m_act.start()] + text[m_act.end() :]).strip()
-        act_raw = m_act.group(1).strip()
-        emoji, action, job = "", "none", {}
-        try:
-            obj = json.loads(act_raw)
-            if isinstance(obj, dict):
-                emoji = str(obj.get("emoji") or "").strip()
-                if len(emoji) > 6:
-                    emoji = ""
-                action = str(obj.get("action") or "none").strip().lower()
-                if action not in ("none", "spawn_bg_job", "dispatch_session", "continue_session", "steer_bg_job", "cancel_bg_job"):
-                    action = "none"
-                job = obj.get("job") if isinstance(obj.get("job"), dict) else {}
-                if not prose and obj.get("reply"):
-                    prose = str(obj.get("reply")).strip()
-        except ValueError:
-            pass
-        return {"reply": prose or "好的，马上处理！", "emoji": emoji, "action": action, "job": job}
+    # 1. Preferred streaming protocol: direct Markdown prose + optional single/multi <dot_action>...</dot_action>
+    matches = list(_DOT_ACTION_RE.finditer(text))
+    if matches:
+        # Remove all <dot_action> blocks cleanly from visible prose
+        prose_parts = []
+        cursor = 0
+        actions = []
+        fallback_replies = []
+        for m_act in matches:
+            prose_parts.append(text[cursor : m_act.start()])
+            cursor = m_act.end()
+            act_raw = m_act.group(1).strip()
+            try:
+                payload = json.loads(act_raw)
+                _collect_actions_from_payload(payload, actions, fallback_replies)
+            except ValueError:
+                pass
+        prose_parts.append(text[cursor:])
+        prose = "".join(prose_parts).strip()
+        # Strip any trailing unclosed <dot_action fragment
+        m_open = _DOT_ACTION_OPEN_RE.search(prose)
+        if m_open:
+            prose = prose[: m_open.start()].strip()
+        if not prose and fallback_replies:
+            prose = fallback_replies[0]
+        actions = _dedupe_actions(actions)
+        first = actions[0] if actions else {"emoji": "", "action": "none", "job": {}}
+        return {
+            "reply": prose or "好的，马上处理！",
+            "actions": actions,
+            "emoji": first["emoji"],
+            "action": first["action"],
+            "job": first["job"],
+        }
 
     # Handle unclosed <dot_action> gracefully if truncated
     m_open = _DOT_ACTION_OPEN_RE.search(text)
     if m_open:
         prose = text[: m_open.start()].strip()
-        return {"reply": prose or "好的，收到！", "emoji": "", "action": "none", "job": {}}
+        return {"reply": prose or "好的，收到！", "actions": [], "emoji": "", "action": "none", "job": {}}
 
     # 2. Legacy pure-JSON compatibility (only if the whole message looks like a JSON object)
     if text.startswith("{") or text.startswith("```json"):
@@ -299,21 +377,24 @@ def _parse_frontdesk_json(raw_text):
         for cand in candidates:
             try:
                 obj = json.loads(cand)
-                if isinstance(obj, dict) and ("reply" in obj or "action" in obj):
+                if isinstance(obj, dict) and ("reply" in obj or "action" in obj or "actions" in obj):
                     reply = str(obj.get("reply") or "").strip()
-                    emoji = str(obj.get("emoji") or "").strip()
-                    if len(emoji) > 6:
-                        emoji = ""
-                    action = str(obj.get("action") or "none").strip().lower()
-                    if action not in ("none", "spawn_bg_job", "dispatch_session", "continue_session", "steer_bg_job", "cancel_bg_job"):
-                        action = "none"
-                    job = obj.get("job") if isinstance(obj.get("job"), dict) else {}
-                    return {"reply": reply, "emoji": emoji, "action": action, "job": job}
+                    actions = []
+                    _collect_actions_from_payload(obj, actions, [])
+                    actions = _dedupe_actions(actions)
+                    first = actions[0] if actions else {"emoji": "", "action": "none", "job": {}}
+                    return {
+                        "reply": reply,
+                        "actions": actions,
+                        "emoji": first["emoji"],
+                        "action": first["action"],
+                        "job": first["job"],
+                    }
             except ValueError:
                 continue
 
     # 3. Direct prose/Markdown reply with action=none (standard conversational path!)
-    return {"reply": text, "emoji": "", "action": "none", "job": {}}
+    return {"reply": text, "actions": [], "emoji": "", "action": "none", "job": {}}
 
 
 class DotFrontdesk:
@@ -677,9 +758,14 @@ class DotFrontdesk:
             "2. **流式直出协议（不要把回复包进 JSON）**：\n"
             "   - 直接输出给用户的中文回复正文（支持完整 Markdown 标题、分段、列表、加粗、表格、代码块），前端会实时流式呈现在气泡里！\n"
             "   - 如果本轮只是正常对话/直接答复（不需要派发或控制后台任务），**直接写完回复正文即可，末尾不要加任何 `<dot_action>` 标签**。\n"
-            "   - 只有当你需要启动后台查询、派发子 Session、继续已有 Session、纠偏或取消后台任务时，才在回复正文最后另起一行附上：\n"
-            '     <dot_action>{"emoji":"自由挑选一个可爱贴切的表情如🔍🐛🦊🐾🌿✨🫧🛰️🧸🎯","action":"spawn_bg_job|dispatch_session|continue_session|steer_bg_job|cancel_bg_job","job":{"conv_id":"仅continue_session必填：目标已有Session在<dot_world_state>中的id前缀","session_query":"仅continue_session可选：目标Session的标题或项目关键词（用于兜底匹配）","job_id":"仅steer/cancel填ID前缀","title":"简短标题","purpose":"开发实现|调研分析|问题排查|代码评审|文档与纪要|自动化巡检|日常协作","cwd":"可选工作目录","cli_type":"仅用户明确点名CLI或远端Worker节点(如MacBook)时填agy|agy-ark|codex|codex-ark或<dot_world_state>中的远端cli_type(如w:node-xxxx:codex)，否则留空"}}</dot_action>\n'
-            "   - **注意**：系统会自动把**用户的原始输入原样转发**给目标 Session / 后台任务，你**不需要**也不应该在 `<dot_action>` 里改写或扩写用户指令（`job` 中无需填 `prompt` 字段）。\n"
+            "   - 只有当你需要启动后台查询、派发子 Session、继续已有 Session、纠偏或取消后台任务时，才在回复正文最后另起一行附上 `<dot_action>`：\n"
+            "     - **单任务**用单个 JSON 对象：\n"
+            '       <dot_action>{"emoji":"自由挑选一个可爱贴切的表情如🔍🐛🦊🐾🌿✨🫧🛰️🧸🎯","action":"spawn_bg_job|dispatch_session|continue_session|steer_bg_job|cancel_bg_job","job":{"conv_id":"仅continue_session必填：目标已有Session在<dot_world_state>中的id前缀","session_query":"仅continue_session可选：目标Session的标题或项目关键词（用于兜底匹配）","job_id":"仅steer/cancel填ID前缀","title":"简短标题","purpose":"开发实现|调研分析|问题排查|代码评审|文档与纪要|自动化巡检|日常协作","cwd":"可选工作目录","cli_type":"仅用户明确点名CLI或远端Worker节点(如MacBook)时填agy|agy-ark|codex|codex-ark或<dot_world_state>中的远端cli_type(如w:node-xxxx:codex)，否则留空"}}</dot_action>\n'
+            "     - **多任务并行（单条对话直接拉起多个任务！）**：当用户一次要求同时续跑多个 Session（例如「两个都继续」「同时跑」）、或一句话里包含多个可并行的独立任务时，**直接在一个 `<dot_action>` 里输出 JSON 数组（最多 8 个）**，切勿推脱说“一次只能触发一个”！例如：\n"
+            '       <dot_action>[{"emoji":"🎬","action":"continue_session","job":{"conv_id":"67597b42","title":"会话A"}},{"emoji":"🚀","action":"continue_session","job":{"conv_id":"009ad521","title":"会话B"}}]</dot_action>\n'
+            "   - **指令透传规则**：\n"
+            "     - **单任务**时系统会自动把**用户的原始输入原样转发**给目标 Session / 后台任务，你**不需要**也不应该在 `job` 里填 `prompt` 改写用户指令。\n"
+            "     - **多任务并行拆单**时：若各子任务对应用户原话里的不同事项（例如「查北京天气 + 排查 A 仓库报错」），可在各自 `job.prompt` 中填入对应那一项的简洁原意指令；若多个会话共用同一意图（例如「都继续跑完」），`job.prompt` 可留空或写一句简洁续跑说明。\n"
             "【回复篇幅与风格（完全按场景自适应，不设死板字数限制）】\n"
             "- **需要派后台干活 / 继续已有 Session / 纠偏 / 取消时**：回复正文保持 **1~2 句干脆自然的 IM 确认语**（例如「好，直接在你置顶的 `[Backend] 性能优化` 会话里继续只读核查各服务状态，查完马上发你~」），然后立即附上 `<dot_action>`。\n"
             "- **打招呼、闲聊、报后台进度时**：像微信好友聊天一样轻松自然、简洁亲切。\n"
@@ -935,9 +1021,9 @@ class DotFrontdesk:
                 raw = self.engines.run_frontdesk_prompt(main, prompt, images=images, on_text_delta=_on_text_delta)
                 parsed = _parse_frontdesk_json(raw)
                 reply_text = parsed["reply"] or "好的，收到！"
-                emoji = parsed["emoji"]
-                action = parsed["action"]
-                job_spec = parsed["job"] or {}
+                actions = parsed.get("actions") or []
+                action = actions[0]["action"] if actions else "none"
+                action_names = [a["action"] for a in actions]
 
                 with stream_state["lock"]:
                     was_streamed = stream_state["started"]
@@ -986,7 +1072,7 @@ class DotFrontdesk:
                     "assistant",
                     [{"type": "text", "text": reply_text}],
                     source="chat",
-                    meta={"frontdesk": True, "action": action, "elapsed": elapsed},
+                    meta={"frontdesk": True, "action": action, "actions": action_names, "elapsed": elapsed},
                 )
                 updated_main = self.store.update_conversation(main_id, status="idle", unread=False)
                 # Atomic delivery: seamlessly finalizes streamed bubble in-place (or pops in if non-streamed)
@@ -1003,17 +1089,23 @@ class DotFrontdesk:
                     }
                 )
 
-                # Execute requested async System-2 action without blocking Frontdesk!
-                self._execute_action(
-                    action,
-                    job_spec,
-                    emoji,
-                    text,
-                    images,
-                    dispatch_cfg,
-                    trigger_msg_id=user_msg_id,
-                )
-                if action == "none":
+                # Execute one or more requested async System-2 actions in parallel without blocking Frontdesk!
+                is_multi = len(actions) > 1
+                for act_item in actions:
+                    try:
+                        self._execute_action(
+                            act_item["action"],
+                            act_item.get("job") or {},
+                            act_item.get("emoji") or "",
+                            text,
+                            images,
+                            dispatch_cfg,
+                            trigger_msg_id=user_msg_id,
+                            is_multi=is_multi,
+                        )
+                    except Exception:
+                        LOG.exception("DOT Frontdesk action failed: %s", act_item)
+                if not actions:
                     self.engines.schedule_predict_next_prompt(main_id)
             except Exception as exc:
                 LOG.exception("DOT Frontdesk turn failed")
@@ -1045,7 +1137,7 @@ class DotFrontdesk:
                     self._frontdesk_busy = False
                     self._broadcast_jobs(force=True)
 
-    def _execute_action(self, action, job_spec, emoji, orig_user_text, images, dispatch_cfg, trigger_msg_id=""):
+    def _execute_action(self, action, job_spec, emoji, orig_user_text, images, dispatch_cfg, trigger_msg_id="", is_multi=False):
         if action == "none":
             return
 
@@ -1057,7 +1149,10 @@ class DotFrontdesk:
 
         if action == "steer_bg_job":
             jid = self._resolve_job_id(job_spec.get("job_id"))
-            steer_prompt = (orig_user_text or "").strip() or (job_spec.get("prompt") or "").strip()
+            if is_multi:
+                steer_prompt = (job_spec.get("prompt") or "").strip() or (orig_user_text or "").strip()
+            else:
+                steer_prompt = (orig_user_text or "").strip() or (job_spec.get("prompt") or "").strip()
             if jid and (steer_prompt or images):
                 self.on_worker_activity(jid, "step", f"收到补充要求：{(steer_prompt or '[图片]')[:60]}")
                 self.engines.start_prompt(jid, steer_prompt, images=images, mode="immediate")
@@ -1091,9 +1186,12 @@ class DotFrontdesk:
             thought = dispatch_cfg["thought_level"]
 
         job_title = (job_spec.get("title") or orig_user_text or "后台任务").strip()[:50]
-        # Strictly forward the user's exact verbatim original input to dispatched/continued sessions (zero LLM rewriting!);
-        # only fall back to job_spec.prompt when the user sent an image-only message without text.
-        job_prompt = (orig_user_text or "").strip() or (job_spec.get("prompt") or "").strip()
+        # Single-action turns strictly forward verbatim original user input (zero LLM rewriting);
+        # multi-action parallel turns allow per-subtask job.prompt override when provided, falling back to verbatim text.
+        if is_multi:
+            job_prompt = (job_spec.get("prompt") or "").strip() or (orig_user_text or "").strip()
+        else:
+            job_prompt = (orig_user_text or "").strip() or (job_spec.get("prompt") or "").strip()
         job_purpose = normalize_purpose(job_spec.get("purpose") or "日常协作")
         job_cwd = (job_spec.get("cwd") or "").strip()
         req_conv_id = (job_spec.get("conv_id") or "").strip()

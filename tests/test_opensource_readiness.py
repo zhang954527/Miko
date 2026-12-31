@@ -126,6 +126,40 @@ class TestOpenSourceReadiness(unittest.TestCase):
             p = ROOT / rel
             self.assertTrue(p.is_file() and p.stat().st_size > 100, f"Missing/empty SVG: {rel}")
 
+    def test_frontdesk_multi_action_parsing(self):
+        from miko.dot_frontdesk import _parse_frontdesk_json, _visible_stream_prefix
+
+        # 1. JSON array inside single <dot_action>
+        raw_arr = (
+            "好嘞，两个会话我立刻同时给你续跑起来~\n"
+            '<dot_action>[{"emoji":"🎬","action":"continue_session","job":{"conv_id":"67597b42","title":"会话A"}},'
+            '{"emoji":"🚀","action":"continue_session","job":{"conv_id":"009ad521","title":"会话B"}},'
+            '{"emoji":"🎬","action":"continue_session","job":{"conv_id":"67597b42","title":"重复去重"}}]</dot_action>'
+        )
+        res = _parse_frontdesk_json(raw_arr)
+        self.assertEqual(res["reply"], "好嘞，两个会话我立刻同时给你续跑起来~")
+        self.assertEqual(len(res["actions"]), 2)
+        self.assertEqual(res["actions"][0]["job"]["conv_id"], "67597b42")
+        self.assertEqual(res["actions"][1]["job"]["conv_id"], "009ad521")
+        self.assertEqual(_visible_stream_prefix(raw_arr), "好嘞，两个会话我立刻同时给你续跑起来~")
+
+        # 2. Multiple sequential <dot_action> tags
+        raw_multi_tags = (
+            "收到，两边同步开跑！\n"
+            '<dot_action>{"emoji":"🔍","action":"spawn_bg_job","job":{"title":"查天气","prompt":"查北京天气"}}</dot_action>\n'
+            '<dot_action>{"emoji":"🛠️","action":"dispatch_session","job":{"title":"修Bug","prompt":"排查接口超时"}}</dot_action>'
+        )
+        res2 = _parse_frontdesk_json(raw_multi_tags)
+        self.assertEqual(res2["reply"], "收到，两边同步开跑！")
+        self.assertEqual([a["action"] for a in res2["actions"]], ["spawn_bg_job", "dispatch_session"])
+
+        # 3. Single legacy object still works identically
+        raw_one = '马上查！\n<dot_action>{"emoji":"✨","action":"spawn_bg_job","job":{"title":"快查"}}</dot_action>'
+        res3 = _parse_frontdesk_json(raw_one)
+        self.assertEqual(len(res3["actions"]), 1)
+        self.assertEqual(res3["action"], "spawn_bg_job")
+        self.assertEqual(res3["emoji"], "✨")
+
 
 if __name__ == "__main__":
     unittest.main()
