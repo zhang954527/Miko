@@ -4097,30 +4097,63 @@ html[data-theme="cream"] .pv-bc-lines { background: #fff1ec; color: #d15334; bor
   position: relative; background: transparent;
 }
 
-/* Image Studio Canvas */
+/* Image Studio Canvas (GPU-accelerated smooth zoom & pan) */
 .pv-img-canvas {
-  flex: 1; min-height: 0; overflow: auto;
-  display: flex; align-items: center; justify-content: center;
-  padding: 24px;
+  flex: 1; min-height: 0; overflow: hidden;
+  position: relative;
+  user-select: none; -webkit-user-select: none;
+  touch-action: none;
   background-color: #0e1015;
   background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
   background-size: 18px 18px;
 }
+.pv-img-canvas.is-pannable { cursor: grab; }
+.pv-img-canvas.is-dragging { cursor: grabbing; }
 .pv-img-el {
-  max-width: 100%; max-height: 100%; object-fit: contain;
-  border-radius: 10px;
+  position: absolute; left: 0; top: 0;
+  max-width: none; max-height: none;
+  transform-origin: 0 0;
+  will-change: transform;
+  border-radius: 8px;
   filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.4));
-  transition: transform 0.16s ease;
-  transform-origin: center center;
+  -webkit-user-drag: none;
+  pointer-events: auto;
 }
-.pv-img-el.zoomed { max-width: none; max-height: none; }
-.pv-img-meta {
+.pv-img-el.is-animating {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pv-img-hud {
   position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
-  padding: 4px 11px; border-radius: 999px;
-  font-family: var(--mono); font-size: 11px; color: #cbd5e1;
-  background: rgba(15, 18, 24, 0.78); backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  pointer-events: none; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 8px; border-radius: 999px;
+  font-family: var(--mono); font-size: 11px; color: #e2e8f0;
+  background: rgba(15, 18, 24, 0.82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  white-space: nowrap; z-index: 5;
+}
+.pv-hud-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 24px; padding: 0 6px;
+  border: none; border-radius: 999px;
+  background: transparent; color: inherit;
+  font-family: var(--sans); font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background 0.14s ease, transform 0.1s ease;
+}
+.pv-hud-btn:hover { background: rgba(255, 255, 255, 0.12); }
+.pv-hud-btn:active { transform: scale(0.92); }
+.pv-hud-pct {
+  min-width: 44px; text-align: center;
+  font-family: var(--mono); font-size: 11px; font-weight: 600;
+}
+.pv-hud-fit {
+  font-size: 11px; font-weight: 500; padding: 0 8px;
+}
+.pv-hud-sep {
+  width: 1px; height: 13px; background: rgba(255, 255, 255, 0.16); margin: 0 3px;
+}
+.pv-hud-meta {
+  padding: 0 6px 0 4px; color: #94a3b8; font-size: 11px;
 }
 
 /* HTML / PDF Iframe Stage */
@@ -4250,10 +4283,17 @@ html[data-theme="light"] .pv-img-canvas {
 html[data-theme="light"] .pv-img-el {
   filter: drop-shadow(0 10px 26px rgba(15, 23, 42, 0.14));
 }
-html[data-theme="light"] .pv-img-meta {
-  background: rgba(255, 255, 255, 0.88); color: #334155;
-  border-color: rgba(15, 23, 42, 0.1); box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+html[data-theme="light"] .pv-img-hud,
+html[data-theme="cream"] .pv-img-hud {
+  background: rgba(255, 255, 255, 0.90); color: #1e293b;
+  border-color: rgba(15, 23, 42, 0.10); box-shadow: 0 6px 20px rgba(15, 23, 42, 0.10);
 }
+html[data-theme="light"] .pv-hud-btn:hover,
+html[data-theme="cream"] .pv-hud-btn:hover { background: rgba(15, 23, 42, 0.07); }
+html[data-theme="light"] .pv-hud-sep,
+html[data-theme="cream"] .pv-hud-sep { background: rgba(15, 23, 42, 0.12); }
+html[data-theme="light"] .pv-hud-meta,
+html[data-theme="cream"] .pv-hud-meta { color: #64748b; }
 html[data-theme="light"] .pv-iframe { box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06); }
 html[data-theme="light"] .pv-media-wrap { background: #f4f6f9; }
 html[data-theme="light"] .code-preview-btn {

@@ -5680,6 +5680,7 @@
   }
 
   function renderFilesEmptyStage(rootDir) {
+    if (_pvImgCtrl) { _pvImgCtrl.destroy(); _pvImgCtrl = null; }
     const stage = $('pv-stage');
     const bc = $('pv-breadcrumb');
     if (bc) {
@@ -5800,24 +5801,321 @@
     renderPreviewDrawer({ autoExpandAncestors: true });
   }
 
-  function applyPreviewImageZoom() {
-    const img = $('pv-stage')?.querySelector('.pv-img-el');
-    const lbl = $('pv-zoom-val');
-    if (!img) return;
-    if (!state.previewZoom) {
-      img.classList.remove('zoomed');
-      img.style.width = '';
-      img.style.transform = '';
-      if (lbl) lbl.textContent = '适应';
-    } else {
-      img.classList.add('zoomed');
-      if (img.naturalWidth) {
-        img.style.width = Math.round(img.naturalWidth * state.previewZoom) + 'px';
-      } else {
-        img.style.transform = `scale(${state.previewZoom})`;
-      }
-      if (lbl) lbl.textContent = `${Math.round(state.previewZoom * 100)}%`;
+  let _pvImgCtrl = null;
+
+  function applyPreviewImageZoom(opts = {}) {
+    if (_pvImgCtrl && typeof _pvImgCtrl.syncFromState === 'function') {
+      _pvImgCtrl.syncFromState(opts);
+      return;
     }
+    const lbl = $('pv-zoom-val');
+    if (lbl) lbl.textContent = state.previewZoom ? `${Math.round(state.previewZoom * 100)}%` : '适应';
+  }
+
+  function mountSmoothImageCanvas(stage, item) {
+    if (_pvImgCtrl && typeof _pvImgCtrl.destroy === 'function') {
+      _pvImgCtrl.destroy();
+      _pvImgCtrl = null;
+    }
+    stage.innerHTML = '';
+    const canvas = document.createElement('div');
+    canvas.className = 'pv-img-canvas';
+
+    const img = document.createElement('img');
+    img.className = 'pv-img-el';
+    img.alt = item.title || 'image';
+    img.draggable = false;
+    let blobUrl = '';
+    if (item.kind === 'svg' && item.inlineContent !== null && !item.url) {
+      const blob = new Blob([item.inlineContent], { type: 'image/svg+xml;charset=utf-8' });
+      blobUrl = URL.createObjectURL(blob);
+      img.src = blobUrl;
+    } else {
+      img.src = item.url;
+    }
+
+    const hud = document.createElement('div');
+    hud.className = 'pv-img-hud';
+    hud.innerHTML = `
+      <button type="button" class="pv-hud-btn pv-hud-out" title="缩小 (−)">−</button>
+      <button type="button" class="pv-hud-btn pv-hud-pct" title="点击切换 100% / 适应">适应</button>
+      <button type="button" class="pv-hud-btn pv-hud-in" title="放大 (+)">+</button>
+      <span class="pv-hud-sep"></span>
+      <button type="button" class="pv-hud-btn pv-hud-fit" title="适应画布">适应</button>
+      <span class="pv-hud-sep"></span>
+      <span class="pv-hud-meta">加载中...</span>
+    `;
+    const hudOut = hud.querySelector('.pv-hud-out');
+    const hudPct = hud.querySelector('.pv-hud-pct');
+    const hudIn = hud.querySelector('.pv-hud-in');
+    const hudFit = hud.querySelector('.pv-hud-fit');
+    const hudMeta = hud.querySelector('.pv-hud-meta');
+
+    canvas.appendChild(img);
+    stage.appendChild(canvas);
+    stage.appendChild(hud);
+
+    const MIN_SCALE = 0.05;
+    const MAX_SCALE = 8.0;
+    let natW = 0;
+    let natH = 0;
+    let scale = 1;
+    let fitScale = 1;
+    let tx = 0;
+    let ty = 0;
+    let isFit = true;
+    let rafId = 0;
+    let animTimer = null;
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragBaseTx = 0;
+    let dragBaseTy = 0;
+    let gestureBaseScale = 1;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    const getCanvasSize = () => ({
+      cw: canvas.clientWidth || stage.clientWidth || 640,
+      ch: canvas.clientHeight || stage.clientHeight || 480,
+    });
+
+    const computeFitScale = () => {
+      if (!natW || !natH) return 1;
+      const { cw, ch } = getCanvasSize();
+      const padX = 40;
+      const padY = 76;
+      const availW = Math.max(80, cw - padX);
+      const availH = Math.max(80, ch - padY);
+      return Math.max(MIN_SCALE, Math.min(availW / natW, availH / natH, 1));
+    };
+
+    const clampPan = () => {
+      if (!natW || !natH) return;
+      const { cw, ch } = getCanvasSize();
+      const sw = natW * scale;
+      const sh = natH * scale;
+      const padX = 28;
+      const padTop = 20;
+      const padBottom = 64;
+      if (sw <= cw - padX * 2) {
+        tx = (cw - sw) / 2;
+      } else {
+        const minX = cw - sw - padX;
+        const maxX = padX;
+        tx = Math.max(minX, Math.min(maxX, tx));
+      }
+      if (sh <= ch - padTop - padBottom) {
+        ty = padTop + (ch - padTop - padBottom - sh) / 2;
+      } else {
+        const minY = ch - sh - padBottom;
+        const maxY = padTop;
+        ty = Math.max(minY, Math.min(maxY, ty));
+      }
+    };
+
+    const syncLabels = () => {
+      const pctText = `${Math.round(scale * 100)}%`;
+      const topLbl = $('pv-zoom-val');
+      if (topLbl) topLbl.textContent = isFit ? '适应' : pctText;
+      if (hudPct) hudPct.textContent = pctText;
+      canvas.classList.toggle('is-pannable', !isFit && (natW * scale > getCanvasSize().cw - 40 || natH * scale > getCanvasSize().ch - 80));
+    };
+
+    const flushTransform = (animate = false) => {
+      if (animTimer) { clearTimeout(animTimer); animTimer = null; }
+      if (animate) {
+        img.classList.add('is-animating');
+        animTimer = setTimeout(() => img.classList.remove('is-animating'), 220);
+      } else {
+        img.classList.remove('is-animating');
+      }
+      img.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(5)})`;
+      state.previewZoom = isFit ? 0 : +scale.toFixed(4);
+      syncLabels();
+    };
+
+    const scheduleFlush = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        flushTransform(false);
+      });
+    };
+
+    const fitToCanvas = (animate = false) => {
+      if (!natW || !natH) return;
+      fitScale = computeFitScale();
+      scale = fitScale;
+      isFit = true;
+      const { cw, ch } = getCanvasSize();
+      tx = (cw - natW * scale) / 2;
+      ty = Math.max(16, (ch - 44 - natH * scale) / 2);
+      clampPan();
+      flushTransform(animate);
+    };
+
+    const zoomTo = (nextScale, anchorX = null, anchorY = null, animate = false) => {
+      if (!natW || !natH) return;
+      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
+      const { cw, ch } = getCanvasSize();
+      const ax = anchorX === null ? cw / 2 : anchorX;
+      const ay = anchorY === null ? (ch - 32) / 2 : anchorY;
+      const ratio = clamped / scale;
+      tx = ax - (ax - tx) * ratio;
+      ty = ay - (ay - ty) * ratio;
+      scale = clamped;
+      fitScale = computeFitScale();
+      isFit = Math.abs(scale - fitScale) < 0.004;
+      clampPan();
+      if (animate) flushTransform(true);
+      else scheduleFlush();
+    };
+
+    const stepZoom = (dir) => {
+      const factor = dir > 0 ? 1.28 : (1 / 1.28);
+      zoomTo(scale * factor, null, null, true);
+    };
+
+    img.onload = () => {
+      natW = img.naturalWidth || 800;
+      natH = img.naturalHeight || 600;
+      img.style.width = `${natW}px`;
+      img.style.height = `${natH}px`;
+      const ext = (item.title.split('.').pop() || item.kind).toUpperCase().slice(0, 6);
+      if (hudMeta) hudMeta.textContent = `${natW} × ${natH} · ${ext}`;
+      fitToCanvas(false);
+    };
+    img.onerror = () => {
+      if (hudMeta) hudMeta.textContent = '图片加载失败';
+    };
+
+    // Silky smooth trackpad pinch (ctrlKey/metaKey wheel) + 2-finger pan (regular wheel when zoomed)
+    const onWheel = (ev) => {
+      if (!natW || !natH) return;
+      const rect = canvas.getBoundingClientRect();
+      const ax = ev.clientX - rect.left;
+      const ay = ev.clientY - rect.top;
+      lastPointerX = ax;
+      lastPointerY = ay;
+
+      if (ev.ctrlKey || ev.metaKey) {
+        ev.preventDefault();
+        let dy = ev.deltaY;
+        if (ev.deltaMode === 1) dy *= 24;
+        else if (ev.deltaMode === 2) dy *= 120;
+        // Clamp giant wheel spikes while preserving silky 1:1 MacBook trackpad pinch precision
+        dy = Math.max(-140, Math.min(140, dy));
+        const factor = Math.exp(-dy * 0.0085);
+        zoomTo(scale * factor, ax, ay, false);
+        return;
+      }
+
+      // When zoomed in, allow smooth 2D trackpad / wheel panning
+      if (!isFit) {
+        ev.preventDefault();
+        tx -= ev.deltaX;
+        ty -= ev.deltaY;
+        clampPan();
+        scheduleFlush();
+      }
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    // Safari native trackpad pinch support
+    const onGestureStart = (ev) => {
+      ev.preventDefault();
+      gestureBaseScale = scale;
+    };
+    const onGestureChange = (ev) => {
+      ev.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const ax = (typeof ev.clientX === 'number' && ev.clientX > 0) ? (ev.clientX - rect.left) : (lastPointerX || rect.width / 2);
+      const ay = (typeof ev.clientY === 'number' && ev.clientY > 0) ? (ev.clientY - rect.top) : (lastPointerY || rect.height / 2);
+      zoomTo(gestureBaseScale * (ev.scale || 1), ax, ay, false);
+    };
+    canvas.addEventListener('gesturestart', onGestureStart, { passive: false });
+    canvas.addEventListener('gesturechange', onGestureChange, { passive: false });
+
+    // Mouse / pointer drag-to-pan
+    const onPointerDown = (ev) => {
+      if (ev.button !== 0 || ev.target.closest('.pv-img-hud')) return;
+      if (isFit) return;
+      dragging = true;
+      dragStartX = ev.clientX;
+      dragStartY = ev.clientY;
+      dragBaseTx = tx;
+      dragBaseTy = ty;
+      canvas.classList.add('is-dragging');
+      try { canvas.setPointerCapture(ev.pointerId); } catch {}
+    };
+    const onPointerMove = (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      lastPointerX = ev.clientX - rect.left;
+      lastPointerY = ev.clientY - rect.top;
+      if (!dragging) return;
+      tx = dragBaseTx + (ev.clientX - dragStartX);
+      ty = dragBaseTy + (ev.clientY - dragStartY);
+      clampPan();
+      scheduleFlush();
+    };
+    const onPointerUp = (ev) => {
+      if (!dragging) return;
+      dragging = false;
+      canvas.classList.remove('is-dragging');
+      try { canvas.releasePointerCapture(ev.pointerId); } catch {}
+    };
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+
+    // Double-click smoothly toggles Fit <-> 100% (or 2.2x Fit) anchored at cursor
+    canvas.addEventListener('dblclick', (ev) => {
+      if (ev.target.closest('.pv-img-hud') || !natW) return;
+      const rect = canvas.getBoundingClientRect();
+      const ax = ev.clientX - rect.left;
+      const ay = ev.clientY - rect.top;
+      if (isFit) {
+        const target = fitScale < 0.75 ? 1.0 : Math.min(MAX_SCALE, fitScale * 2.2);
+        zoomTo(target, ax, ay, true);
+      } else {
+        fitToCanvas(true);
+      }
+    });
+
+    hudIn.onclick = (e) => { e.stopPropagation(); stepZoom(1); };
+    hudOut.onclick = (e) => { e.stopPropagation(); stepZoom(-1); };
+    hudFit.onclick = (e) => { e.stopPropagation(); fitToCanvas(true); };
+    hudPct.onclick = (e) => {
+      e.stopPropagation();
+      if (Math.abs(scale - 1) > 0.02) zoomTo(1, null, null, true);
+      else fitToCanvas(true);
+    };
+
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+        if (!natW || !canvas.isConnected) return;
+        if (isFit) fitToCanvas(false);
+        else { clampPan(); scheduleFlush(); }
+      })
+      : null;
+    if (ro) ro.observe(canvas);
+
+    _pvImgCtrl = {
+      stepZoom,
+      fit: () => fitToCanvas(true),
+      syncFromState: () => {
+        if (!state.previewZoom) fitToCanvas(true);
+        else zoomTo(state.previewZoom, null, null, true);
+      },
+      destroy: () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        if (animTimer) clearTimeout(animTimer);
+        if (ro) ro.disconnect();
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+      },
+    };
   }
 
   function renderPreviewSourceInto(stage, text, extOrLang, opts = {}) {
@@ -6146,6 +6444,7 @@
   }
 
   async function renderPreviewDrawer(opts = {}) {
+    if (_pvImgCtrl) { _pvImgCtrl.destroy(); _pvImgCtrl = null; }
     const item = getActivePreviewItem();
     const stage = $('pv-stage');
     if (!stage) return;
@@ -6226,42 +6525,9 @@
       return;
     }
 
-    // 2. Image / SVG Studio Canvas
+    // 2. Image / SVG Studio Canvas (GPU-smooth cursor-anchored zoom, pan & HUD +/- controls)
     if (item.kind === 'image' || item.kind === 'svg') {
-      stage.innerHTML = '';
-      const canvas = document.createElement('div');
-      canvas.className = 'pv-img-canvas';
-      const img = document.createElement('img');
-      img.className = 'pv-img-el';
-      img.alt = item.title || 'image';
-      if (item.kind === 'svg' && item.inlineContent !== null && !item.url) {
-        const blob = new Blob([item.inlineContent], { type: 'image/svg+xml;charset=utf-8' });
-        img.src = URL.createObjectURL(blob);
-      } else {
-        img.src = item.url;
-      }
-      const metaPill = document.createElement('div');
-      metaPill.className = 'pv-img-meta';
-      metaPill.textContent = '加载中...';
-      img.onload = () => {
-        const ext = (item.title.split('.').pop() || item.kind).toUpperCase().slice(0, 6);
-        metaPill.textContent = `${img.naturalWidth} × ${img.naturalHeight} · ${ext}`;
-        applyPreviewImageZoom();
-      };
-      img.onerror = () => {
-        metaPill.textContent = '图片加载失败';
-      };
-      canvas.addEventListener('wheel', (ev) => {
-        if (!ev.ctrlKey && !ev.metaKey) return;
-        ev.preventDefault();
-        const cur = state.previewZoom || 1;
-        state.previewZoom = Math.max(0.25, Math.min(4, +(cur + (ev.deltaY < 0 ? 0.2 : -0.2)).toFixed(2)));
-        applyPreviewImageZoom();
-      }, { passive: false });
-      canvas.appendChild(img);
-      stage.appendChild(canvas);
-      stage.appendChild(metaPill);
-      applyPreviewImageZoom();
+      mountSmoothImageCanvas(stage, item);
       return;
     }
 
@@ -6386,16 +6652,28 @@
     renderPreviewDrawer();
   });
   $('btn-pv-zoom-in')?.addEventListener('click', () => {
+    if (_pvImgCtrl) {
+      _pvImgCtrl.stepZoom(1);
+      return;
+    }
     const cur = state.previewZoom || 1;
-    state.previewZoom = Math.min(4, +(cur + 0.25).toFixed(2));
+    state.previewZoom = Math.min(8, +(cur * 1.28).toFixed(3));
     applyPreviewImageZoom();
   });
   $('btn-pv-zoom-out')?.addEventListener('click', () => {
+    if (_pvImgCtrl) {
+      _pvImgCtrl.stepZoom(-1);
+      return;
+    }
     const cur = state.previewZoom || 1;
-    state.previewZoom = Math.max(0.25, +(cur - 0.25).toFixed(2));
+    state.previewZoom = Math.max(0.05, +(cur / 1.28).toFixed(3));
     applyPreviewImageZoom();
   });
   $('btn-pv-zoom-fit')?.addEventListener('click', () => {
+    if (_pvImgCtrl) {
+      _pvImgCtrl.fit();
+      return;
+    }
     state.previewZoom = 0;
     applyPreviewImageZoom();
   });
