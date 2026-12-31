@@ -6747,7 +6747,8 @@
         { nextRecentDone: Array.isArray(res.recentDone) ? res.recentDone : undefined },
       );
       if (state.activeConvId === state.mainConvId) {
-        syncDotWorkingStack(false, false);
+        const stream = $('chat-stream');
+        syncDotWorkingStack(isChatStreamNearBottom(stream, 140), false);
       }
     } catch {
       // Ignore transient network errors; WS reconnect will push authoritative snapshot.
@@ -8606,13 +8607,23 @@
     if (!conv || !conv.is_main) return;
     const container = $('messages-container');
     if (!container) return;
+    const stream = $('chat-stream');
+    // Measure sticky-bottom state BEFORE inserting the typing indicator, otherwise appending
+    // the ~52px indicator increases scrollHeight and tricks isChatStreamNearBottom into false!
+    const hadStack = Boolean(container.querySelector('#dot-working-stack'));
+    const wasNearBottom = Boolean(stream && isChatStreamNearBottom(stream, 140));
     renderDotWorkingStack(container);
-    if (scrollBottom) {
-      const stream = $('chat-stream');
-      if (stream && isChatStreamNearBottom(stream)) {
-        if (smoothScroll && stream.scrollTo) stream.scrollTo({ top: stream.scrollHeight, behavior: 'smooth' });
-        else stream.scrollTop = stream.scrollHeight;
-      }
+    const hasStackNow = Boolean(container.querySelector('#dot-working-stack'));
+    const shouldStick = Boolean(stream && ((scrollBottom && wasNearBottom) || (!hadStack && hasStackNow && wasNearBottom)));
+    if (shouldStick) {
+      stream.scrollTop = stream.scrollHeight;
+      _lastChatScrollTop = stream.scrollTop;
+      requestAnimationFrame(() => {
+        if (!stream) return;
+        stream.scrollTop = stream.scrollHeight;
+        _lastChatScrollTop = stream.scrollTop;
+        updateScrollBottomBtn({ clearUnread: true });
+      });
     }
   }
 
@@ -12036,7 +12047,8 @@
       renderSidebar();
       if (state.activePanel === 'fleet') renderFleetPanel();
       if (state.activeConvId === state.mainConvId) {
-        syncDotWorkingStack(false, false);
+        const stream = $('chat-stream');
+        syncDotWorkingStack(isChatStreamNearBottom(stream, 140), false);
       }
 
       // Silently catch up any missed messages in the active conversation (including recovering stalled streams!)
