@@ -790,7 +790,7 @@ class DotFrontdesk:
             f"---\n用户刚刚发来消息：\n{user_text}"
         )
 
-    def handle_user_message(self, text, images=None, reply_to=None):
+    def handle_user_message(self, text, images=None, reply_to=None, attachments=None, extra_context=""):
         """Non-blocking DOT entry point:
         1. Persists & broadcasts user message immediately (initially unread, like real IM).
         2. Starts System-1 frontdesk immediately in parallel (zero added latency) while
@@ -812,6 +812,16 @@ class DotFrontdesk:
                     "name": img.get("name", "image"),
                 }
             )
+        for att in attachments or []:
+            if isinstance(att, dict) and att.get("path"):
+                user_blocks.append(
+                    {
+                        "type": "file",
+                        "name": att.get("name") or os.path.basename(att.get("path", "")) or "file",
+                        "path": att.get("path", ""),
+                        "size": int(att.get("size") or 0),
+                    }
+                )
         user_meta = {}
         clean_reply_to = None
         if isinstance(reply_to, dict) and (reply_to.get("preview") or "").strip():
@@ -826,9 +836,10 @@ class DotFrontdesk:
         )
         self.broadcast({"type": "user_message", "conv_id": main["id"], "message": user_msg})
 
+        effective_text = f"{extra_context}\n\n{text}".strip() if extra_context else text
         threading.Thread(
             target=self._run_frontdesk_turn,
-            args=(text, images or [], user_msg["id"], clean_reply_to),
+            args=(effective_text, images or [], user_msg["id"], clean_reply_to),
             daemon=True,
         ).start()
         return {"queued": False, "message": user_msg, "read_at": None}

@@ -938,6 +938,7 @@ class ConversationPromptHandler(JsonHandler):
             if not text and not images and not mentions:
                 return self.send_json({"error": "Empty prompt"}, status=400)
             extra_ctx = ""
+            attachments = []
             if isinstance(mentions, list) and mentions:
                 m_lines = ["<mentioned_context>"]
                 for m in mentions[:20]:
@@ -958,12 +959,29 @@ class ConversationPromptHandler(JsonHandler):
                         m_lines.append(f"- [Conversation: {(c_obj or {}).get('title') or lbl}] {snip}")
                     elif pth:
                         m_lines.append(f"- [{mt}: {lbl}] {pth}")
+                        if m.get("uploaded"):
+                            try:
+                                sz = int(m.get("size") or 0)
+                            except (TypeError, ValueError):
+                                sz = 0
+                            attachments.append(
+                                {
+                                    "name": lbl or pathlib.Path(pth).name,
+                                    "path": pth,
+                                    "size": sz,
+                                }
+                            )
                 m_lines.append("</mentioned_context>")
                 if len(m_lines) > 2:
                     extra_ctx = "\n".join(m_lines)
             if conv_id == MAIN_CONV_ID:
-                full_text = f"{extra_ctx}\n\n{text}".strip() if extra_ctx else text
-                result = FRONTDESK.handle_user_message(full_text, images=images, reply_to=reply_to)
+                result = FRONTDESK.handle_user_message(
+                    text,
+                    images=images,
+                    reply_to=reply_to,
+                    attachments=attachments,
+                    extra_context=extra_ctx,
+                )
             else:
                 result = ENGINES.start_prompt(
                     conv_id,
@@ -972,6 +990,7 @@ class ConversationPromptHandler(JsonHandler):
                     mode=mode,
                     extra_context=extra_ctx,
                     codex_opts=codex_opts if isinstance(codex_opts, dict) else {},
+                    attachments=attachments,
                 )
             self.send_json({"ok": True, **result})
         except Exception as exc:
@@ -2394,7 +2413,11 @@ class FsDownloadDirHandler(tornado.web.RequestHandler):
 class LocalFileHandler(JsonHandler):
     """Authenticated read-only local source code viewer for file:// links inside chat messages."""
 
-    _ALLOWED_ROOTS = tuple(pathlib.Path(p).resolve() for p in get_home_variants())
+    _ALLOWED_ROOTS = tuple(
+        dict.fromkeys(
+            [*(pathlib.Path(p).resolve() for p in get_home_variants()), (get_tmp_dir() / "uploads").resolve()]
+        )
+    )
     _BLOCKED_NAME_SUBSTRS = (
         "auth.json",
         "local_token",

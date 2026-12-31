@@ -3027,8 +3027,13 @@
         + (isEntering ? ' q-enter' : '')
         + (isJustPinned ? ' q-just-pinned' : '');
       row.dataset.qid = it.id;
-      const preview = (it.text || '').replace(/\s+/g, ' ').trim() || (it.image_count ? `[${it.image_count} 张图片]` : '');
-      const imgSuffix = it.text && it.image_count ? ` [+${it.image_count} 图]` : '';
+      const preview = (it.text || '').replace(/\s+/g, ' ').trim()
+        || (it.file_count ? `[${it.file_count} 个附件]` : '')
+        || (it.image_count ? `[${it.image_count} 张图片]` : '');
+      const suffixParts = [];
+      if (it.text && it.image_count) suffixParts.push(`+${it.image_count} 图`);
+      if (it.text && it.file_count) suffixParts.push(`+${it.file_count} 附件`);
+      const imgSuffix = suffixParts.length ? ` [${suffixParts.join(' · ')}]` : '';
       const badgeCls = it.immediate ? 'queue-badge immediate' : 'queue-badge';
       const badgeText = it.immediate
         ? '⚡ 正在插入'
@@ -3868,6 +3873,50 @@
           strip.appendChild(img);
         });
         wrap.appendChild(strip);
+      }
+      const formatAttachmentSize = (bytes) => {
+        const n = Number(bytes || 0);
+        if (!n || n <= 0) return '';
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+        if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+        return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      };
+      const fileBlocks = blocks.filter((b) => b.type === 'file' && (b.path || b.name));
+      if (fileBlocks.length) {
+        const fStrip = document.createElement('div');
+        fStrip.className = 'msg-user-files';
+        fileBlocks.forEach((fb) => {
+          const fname = fb.name || (fb.path ? fb.path.split('/').filter(Boolean).pop() : 'file');
+          const fpath = fb.path || '';
+          const szLabel = formatAttachmentSize(fb.size);
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'msg-user-file-chip';
+          chip.title = `${fpath || fname}\n已随本条消息传给模型 · 点击右侧预览，右键可下载`;
+          chip.innerHTML = `${getFileIconHtml(fname)}<span class="msg-user-file-name">${escHtml(fname)}</span>${szLabel ? `<span class="msg-user-file-size">${escHtml(szLabel)}</span>` : ''}<span class="msg-user-file-sent" title="已随本条消息传给模型">✓</span>`;
+          chip.onclick = (e) => {
+            e.stopPropagation();
+            if (!fpath) return;
+            const pvKind = detectPreviewKind(fpath, false);
+            openPreviewDrawer({
+              id: `file:${fpath}`,
+              kind: pvKind || 'code',
+              title: fname,
+              subtitle: shortPath(fpath),
+              filePath: fpath,
+              url: toLocalRawUrl(fpath),
+            });
+          };
+          chip.oncontextmenu = (ev) => {
+            if (!fpath) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            openFileContextMenu(fpath, ev.clientX, ev.clientY, { title: fname });
+          };
+          fStrip.appendChild(chip);
+        });
+        wrap.appendChild(fStrip);
       }
       const txt = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
       if (txt && isDotMain) {
@@ -11989,7 +12038,7 @@
     let text = rawText;
     const allMentions = [
       ...mentions,
-      ...uploadedFiles.map((f) => ({ type: 'file', label: f.name, rel: f.name, path: f.path })),
+      ...uploadedFiles.map((f) => ({ type: 'file', label: f.name, rel: f.name, path: f.path, size: f.size || 0, uploaded: true })),
     ];
 
     // Built-in instant slash shortcuts in Main Agent

@@ -23,10 +23,33 @@ REAL_HOME = get_home_dir()
 
 _USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", re.IGNORECASE)
 _UPLOADED_IMG_RE = re.compile(r"^\s*-\s+(/[^\n\r]+?\.(?:png|jpe?g|webp|gif))(?=\s|$)", re.IGNORECASE | re.MULTILINE)
+_MENTIONED_CTX_RE = re.compile(r"<mentioned_context>\s*([\s\S]*?)\s*</mentioned_context>", re.IGNORECASE)
+_MENTIONED_FILE_RE = re.compile(r"^\s*-\s+\[file:\s*([^\]]+)\]\s+(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 _STRIP_XML_TAGS_RE = re.compile(
-    r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE|shared_compiled_wiki|environment_context|permissions|collaboration_mode|user_instructions|turn_aborted|dot_protocol|dot_world_state)\b[^>]*>[\s\S]*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE|shared_compiled_wiki|environment_context|permissions|collaboration_mode|user_instructions|turn_aborted|dot_protocol|dot_world_state)>",
+    r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE|shared_compiled_wiki|environment_context|permissions|collaboration_mode|user_instructions|turn_aborted|dot_protocol|dot_world_state|mentioned_context)\b[^>]*>[\s\S]*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE|shared_compiled_wiki|environment_context|permissions|collaboration_mode|user_instructions|turn_aborted|dot_protocol|dot_world_state|mentioned_context)>",
     re.IGNORECASE,
 )
+
+
+def _extract_mentioned_files(raw):
+    """Extract attached files from injected <mentioned_context> blocks in synced CLI transcripts."""
+    if not raw:
+        return []
+    out = []
+    seen = set()
+    for block in _MENTIONED_CTX_RE.findall(str(raw)):
+        for m in _MENTIONED_FILE_RE.finditer(block):
+            label = m.group(1).strip()
+            pth = m.group(2).strip()
+            if not pth or pth in seen:
+                continue
+            seen.add(pth)
+            try:
+                sz = os.path.getsize(pth) if os.path.isfile(pth) else 0
+            except OSError:
+                sz = 0
+            out.append({"type": "file", "name": label or pathlib.Path(pth).name, "path": pth, "size": sz})
+    return out
 
 
 def _extract_user_images(raw):
@@ -826,10 +849,14 @@ def _parse_codex_rollout(path_obj):
                         continue
                     if role == "user":
                         cleaned = clean_user_message_text(txt)
-                        if not cleaned:
+                        file_blocks = _extract_mentioned_files(txt)
+                        if not cleaned and not file_blocks:
                             continue
                         flush_asst()
-                        msgs.append({"role": "user", "blocks": [{"type": "text", "text": cleaned}], "created_at": ts})
+                        ub = list(file_blocks)
+                        if cleaned:
+                            ub.append({"type": "text", "text": cleaned})
+                        msgs.append({"role": "user", "blocks": ub, "created_at": ts})
                     elif role == "assistant":
                         cur_asst_ts = ts or cur_asst_ts
                         cur_asst_blocks.append({"type": "text", "text": txt})
@@ -932,16 +959,19 @@ def _parse_agy_transcript(path_obj):
                 raw_txt = _extract_text_from_content(obj.get("content") or obj.get("text") or obj.get("message"))
                 cleaned = clean_user_message_text(raw_txt)
                 img_paths = _extract_user_images(raw_txt)
-                if not cleaned and not img_paths:
+                file_blocks = _extract_mentioned_files(raw_txt)
+                if not cleaned and not img_paths and not file_blocks:
                     continue
                 flush_asst()
                 # Deduplicate identical back-to-back user entries if any
                 if msgs and msgs[-1]["role"] == "user":
                     prev_txt = "".join(b.get("text", "") for b in msgs[-1]["blocks"] if b.get("type") == "text")
                     prev_imgs = [b.get("path", "") for b in msgs[-1]["blocks"] if b.get("type") == "image_ref"]
-                    if prev_txt == cleaned and prev_imgs == img_paths:
+                    prev_files = [b.get("path", "") for b in msgs[-1]["blocks"] if b.get("type") == "file"]
+                    if prev_txt == cleaned and prev_imgs == img_paths and prev_files == [f["path"] for f in file_blocks]:
                         continue
                 user_blocks = [{"type": "image_ref", "path": ip, "name": pathlib.Path(ip).name} for ip in img_paths]
+                user_blocks.extend(file_blocks)
                 if cleaned:
                     user_blocks.append({"type": "text", "text": cleaned})
                 msgs.append({"role": "user", "blocks": user_blocks, "created_at": ts})

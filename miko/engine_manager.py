@@ -1289,6 +1289,7 @@ class EngineManager:
             "conv_id": item["conv_id"],
             "text": item.get("text", ""),
             "image_count": len(item.get("images") or []),
+            "file_count": len(item.get("attachments") or []),
             "created_at": item["created_at"],
             "immediate": bool(item.get("immediate")),
         }
@@ -1391,6 +1392,7 @@ class EngineManager:
                 mode="queue",
                 extra_context=start_now.get("extra_context") or "",
                 codex_opts=start_now.get("codex_opts") or {},
+                attachments=start_now.get("attachments") or [],
             )
             return True
         return False
@@ -1403,8 +1405,9 @@ class EngineManager:
         return had
 
     # ---------- Main Entrypoint ----------
-    def start_prompt(self, conv_id, text, images=None, mode="queue", persist_user=True, extra_context="", codex_opts=None):
+    def start_prompt(self, conv_id, text, images=None, mode="queue", persist_user=True, extra_context="", codex_opts=None, attachments=None):
         images = images or []
+        attachments = attachments or []
         codex_opts = codex_opts if isinstance(codex_opts, dict) else {}
         mode = "immediate" if mode == "immediate" else "queue"
         conv = self.store.get_conversation(conv_id)
@@ -1420,6 +1423,7 @@ class EngineManager:
                     "conv_id": conv_id,
                     "text": text,
                     "images": images,
+                    "attachments": attachments,
                     "extra_context": extra_context,
                     "codex_opts": codex_opts,
                     "created_at": time.time(),
@@ -1466,6 +1470,16 @@ class EngineManager:
                         "name": img.get("name", "image"),
                     }
                 )
+            for att in attachments:
+                if isinstance(att, dict) and att.get("path"):
+                    user_blocks.append(
+                        {
+                            "type": "file",
+                            "name": att.get("name") or os.path.basename(att.get("path", "")) or "file",
+                            "path": att.get("path", ""),
+                            "size": int(att.get("size") or 0),
+                        }
+                    )
             user_msg = self.store.add_message(conv_id, "user", user_blocks)
             self.broadcast({"type": "user_message", "conv_id": conv_id, "message": user_msg})
 
@@ -2186,6 +2200,7 @@ class EngineManager:
                     mode="queue",
                     extra_context=next_item.get("extra_context") or "",
                     codex_opts=next_item.get("codex_opts") or {},
+                    attachments=next_item.get("attachments") or [],
                 )
             except Exception:
                 LOG.exception("Failed to dispatch queued prompt for conv=%s", conv_id)
