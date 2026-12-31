@@ -1007,27 +1007,114 @@ class ConversationForkHandler(JsonHandler):
         self.send_json({"ok": True, "conversation": new_conv}, status=201)
 
 
+@tornado.web.stream_request_body
 class UploadAttachmentHandler(JsonHandler):
-    """Save uploaded non-image files (code, docs, csv, pdf) to temp dir so any CLI can inspect them."""
+    """Save uploaded non-image files (video, code, docs, archives, etc.) via streaming binary upload with no size cap."""
 
     UPLOAD_DIR = get_tmp_dir() / "uploads"
+    _STREAM_MAX_BODY_BYTES = 1024 * 1024 * 1024 * 1024  # 1 TiB — effectively unlimited (streamed directly to disk)
+
+    @staticmethod
+    def _sanitize_name(raw_name: str, default: str = "attachment.bin") -> str:
+        base = pathlib.Path((raw_name or "").strip()).name
+        return re.sub(r"[^a-zA-Z0-9._\-\u4e00-\u9fff]+", "_", base)[:120] or default
+
+    def prepare(self):
+        self._is_json = False
+        self._json_chunks: list[bytes] = []
+        self._upload_fh = None
+        self._upload_target: Optional[pathlib.Path] = None
+        self._upload_name = "attachment.bin"
+        self._upload_size = 0
+        self._upload_done = False
+        self._upload_err: Optional[str] = None
+
+        super().prepare()
+        if self._finished:
+            return
+        if self.request.connection is not None:
+            self.request.connection.set_max_body_size(self._STREAM_MAX_BODY_BYTES)
+
+        ct = (self.request.headers.get("Content-Type") or "").lower()
+        self._is_json = ct.startswith("application/json")
+        if not self._is_json:
+            q_name = self.get_query_argument("name", default="")
+            h_name = urllib.parse.unquote(self.request.headers.get("X-File-Name") or "")
+            self._upload_name = self._sanitize_name(q_name or h_name or "attachment.bin")
+            try:
+                self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                self._upload_target = self.UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{self._upload_name}"
+                self._upload_fh = open(self._upload_target, "wb")
+            except Exception as exc:
+                self._upload_err = str(exc)
+
+    def data_received(self, chunk: bytes):
+        if self._finished or self._upload_err or not chunk:
+            return
+        if self._is_json:
+            self._json_chunks.append(chunk)
+            return
+        if self._upload_fh is not None:
+            try:
+                self._upload_fh.write(chunk)
+                self._upload_size += len(chunk)
+            except Exception as exc:
+                self._upload_err = str(exc)
+
+    def _cleanup_partial(self):
+        fh = getattr(self, "_upload_fh", None)
+        if fh is not None:
+            self._upload_fh = None
+            try:
+                fh.close()
+            except Exception:
+                pass
+        target = getattr(self, "_upload_target", None)
+        if target is not None and not getattr(self, "_upload_done", False):
+            try:
+                target.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    def on_connection_close(self):
+        self._cleanup_partial()
+
+    def on_finish(self):
+        self._cleanup_partial()
 
     def post(self):
         try:
-            body = self.read_json()
-            name = (body.get("name") or "attachment.txt").strip()
-            safe_name = re.sub(r"[^a-zA-Z0-9._\-\u4e00-\u9fff]+", "_", pathlib.Path(name).name)[:80] or "attachment.txt"
-            data_b64 = (body.get("data") or "").strip()
-            if not data_b64:
+            if self._upload_err:
+                self._cleanup_partial()
+                return self.send_json({"error": self._upload_err}, status=500)
+
+            if self._is_json:
+                raw_body = b"".join(self._json_chunks)
+                self._json_chunks.clear()
+                body = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                safe_name = self._sanitize_name(body.get("name") or "attachment.txt", default="attachment.txt")
+                data_b64 = (body.get("data") or "").strip()
+                if not data_b64:
+                    return self.send_json({"error": "Empty file"}, status=400)
+                raw = base64.b64decode(data_b64)
+                self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                target = self.UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+                target.write_bytes(raw)
+                return self.send_json({"ok": True, "path": str(target), "name": safe_name, "size": len(raw)}, status=201)
+
+            if self._upload_fh is not None:
+                self._upload_fh.close()
+                self._upload_fh = None
+            if self._upload_size <= 0 or self._upload_target is None:
+                self._cleanup_partial()
                 return self.send_json({"error": "Empty file"}, status=400)
-            raw = base64.b64decode(data_b64)
-            if len(raw) > 12 * 1024 * 1024:
-                return self.send_json({"error": "文件超过 12MB 上限"}, status=413)
-            self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-            target = self.UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{safe_name}"
-            target.write_bytes(raw)
-            self.send_json({"ok": True, "path": str(target), "name": safe_name, "size": len(raw)}, status=201)
+            self._upload_done = True
+            self.send_json(
+                {"ok": True, "path": str(self._upload_target), "name": self._upload_name, "size": self._upload_size},
+                status=201,
+            )
         except Exception as exc:
+            self._cleanup_partial()
             self.send_json({"error": str(exc)}, status=400)
 
 

@@ -1944,6 +1944,15 @@ html[data-theme="cream"] .composer-add-btn.open {
   color: var(--text); max-width: 240px;
 }
 .att-file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-file-chip.is-uploading { opacity: 0.85; border-style: dashed; }
+.att-chip-pct {
+  font-style: normal;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--agy-blue);
+  flex-shrink: 0;
+  margin-left: 2px;
+}
 .att-mode-chip {
   background: rgba(59, 130, 246, 0.14); border-color: rgba(59, 130, 246, 0.34);
   color: var(--agy-blue); font-weight: 550;

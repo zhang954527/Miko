@@ -10955,11 +10955,20 @@
 
     state.pendingFiles.forEach((f, idx) => {
       const chip = document.createElement('div');
-      chip.className = 'att-file-chip';
-      chip.title = f.path;
-      chip.innerHTML = `${getFileIconHtml(f.name)}<span>${escHtml(f.name)}</span><button type="button" class="att-chip-rm" title="移除文件">×</button>`;
+      chip.className = f.uploading ? 'att-file-chip is-uploading' : 'att-file-chip';
+      if (f.uploadId) chip.dataset.uploadId = f.uploadId;
+      chip.title = f.uploading ? `正在上传 ${f.name}...` : f.path;
+      const pctHtml = f.uploading
+        ? `<em class="att-chip-pct">${typeof f.progress === 'number' && f.progress > 0 ? `${f.progress}%` : '上传中'}</em>`
+        : '';
+      chip.innerHTML = `${getFileIconHtml(f.name)}<span>${escHtml(f.name)}</span>${pctHtml}<button type="button" class="att-chip-rm" title="${f.uploading ? '取消上传' : '移除文件'}">×</button>`;
       chip.querySelector('.att-chip-rm').onclick = () => {
-        state.pendingFiles.splice(idx, 1);
+        if (f.uploading && typeof f.abort === 'function') {
+          f.cancelled = true;
+          f.abort();
+        }
+        const curIdx = state.pendingFiles.indexOf(f);
+        if (curIdx >= 0) state.pendingFiles.splice(curIdx, 1);
         renderAttachmentStrip();
       };
       strip.appendChild(chip);
@@ -11010,6 +11019,90 @@
     });
   }
 
+  let _uploadSeq = 0;
+
+  function uploadAttachmentStreaming(file, onProgress) {
+    const xhr = new XMLHttpRequest();
+    const promise = new Promise((resolve, reject) => {
+      const fname = file.name || 'attachment.bin';
+      xhr.open('POST', `/api/uploads?name=${encodeURIComponent(fname)}`, true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(fname));
+      xhr.upload.onprogress = (ev) => {
+        if (typeof onProgress === 'function' && ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)), ev.loaded, ev.total);
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) {
+          window.location.href = '/login';
+          reject(new Error('Unauthorized'));
+          return;
+        }
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && data.ok && data.path) {
+          resolve(data);
+        } else {
+          reject(new Error(data.error || `上传失败 (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('网络错误，上传中断'));
+      xhr.onabort = () => reject(Object.assign(new Error('已取消上传'), { aborted: true }));
+      xhr.send(file);
+    });
+    return { promise, abort: () => xhr.abort() };
+  }
+
+  function startStreamingFileUpload(file) {
+    const uploadId = `up_${++_uploadSeq}`;
+    const entry = {
+      uploadId,
+      path: '',
+      name: file.name || 'attachment.bin',
+      size: file.size || 0,
+      uploading: true,
+      progress: 0,
+      cancelled: false,
+      abort: null,
+    };
+    state.pendingFiles.push(entry);
+    renderAttachmentStrip();
+
+    const { promise, abort } = uploadAttachmentStreaming(file, (pct) => {
+      if (entry.progress === pct) return;
+      entry.progress = pct;
+      const pctEl = document.querySelector(`.att-file-chip[data-upload-id="${uploadId}"] .att-chip-pct`);
+      if (pctEl) pctEl.textContent = `${pct}%`;
+    });
+    entry.abort = abort;
+
+    return promise
+      .then((up) => {
+        if (entry.cancelled) return;
+        entry.path = up.path;
+        entry.name = up.name || file.name || 'attachment.bin';
+        entry.size = up.size || file.size || 0;
+        entry.uploading = false;
+        entry.progress = 100;
+        entry.abort = null;
+        renderAttachmentStrip();
+      })
+      .catch((err) => {
+        const idx = state.pendingFiles.indexOf(entry);
+        if (idx >= 0) state.pendingFiles.splice(idx, 1);
+        renderAttachmentStrip();
+        if (!entry.cancelled && !err?.aborted) {
+          toast(`添加附件失败：${err?.message || '未知错误'}`);
+        }
+      });
+  }
+
   async function addAttachmentFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
@@ -11020,30 +11113,22 @@
             toast('单次最多附加 6 张图片');
             break;
           }
-          let imgObj;
-          if (file.size > 2 * 1024 * 1024) {
-            imgObj = await compressImageFile(file);
-          } else {
-            const data = await readFileAsBase64(file);
-            imgObj = { mimeType: file.type || 'image/png', data, name: file.name || 'pasted-image.png' };
-          }
-          state.pendingImages.push(imgObj);
-          renderAttachmentStrip();
-        } else {
-          if (file.size > 12 * 1024 * 1024) {
-            toast(`文件 ${file.name} 超过 12MB 上限`);
-            continue;
-          }
-          const data = await readFileAsBase64(file);
-          const up = await api('/api/uploads', {
-            method: 'POST',
-            body: JSON.stringify({ name: file.name || 'file.txt', data }),
-          });
-          if (up.ok && up.path) {
-            state.pendingFiles.push({ path: up.path, name: up.name || file.name, size: up.size || file.size });
+          try {
+            let imgObj;
+            if (file.size > 2 * 1024 * 1024) {
+              imgObj = await compressImageFile(file);
+            } else {
+              const data = await readFileAsBase64(file);
+              imgObj = { mimeType: file.type || 'image/png', data, name: file.name || 'pasted-image.png' };
+            }
+            state.pendingImages.push(imgObj);
             renderAttachmentStrip();
+            continue;
+          } catch {
+            // Fall through to streaming file upload for non-browser-decodable image formats (e.g. EXR/TIFF/HEIC)
           }
         }
+        startStreamingFileUpload(file);
       } catch (e) {
         toast(`添加附件失败：${e.message}`);
       }
@@ -11554,6 +11639,10 @@
     const prevSegs = captureEditorSegments(input);
     const { text: rawText, mentions } = serializeComposerPayload(input);
     const images = state.pendingImages.slice();
+    if (state.pendingFiles.some((f) => f.uploading)) {
+      toast('附件仍在上传中，请稍候...');
+      return;
+    }
     const uploadedFiles = state.pendingFiles.slice();
     if (!rawText && !images.length && !uploadedFiles.length && !mentions.length) return;
 
