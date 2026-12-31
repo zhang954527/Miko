@@ -760,6 +760,8 @@
       if (fileInfo) {
         a.classList.add('file-link-chip');
         a.dataset.filePath = fileInfo.path;
+        const rawAssetUrl = toLocalRawUrl(fileInfo.path);
+        if (rawAssetUrl) a.setAttribute('href', rawAssetUrl);
         if (fileInfo.lineStart) a.dataset.lineStart = String(fileInfo.lineStart);
         if (fileInfo.lineEnd) a.dataset.lineEnd = String(fileInfo.lineEnd);
         a.removeAttribute('target');
@@ -768,10 +770,10 @@
           : '';
         const pvKind = detectPreviewKind(fileInfo.path, false);
         a.title = pvKind === 'download'
-          ? `点击下载或查看文件：${fileInfo.path}`
+          ? `点击下载或右键操作：${fileInfo.path}`
           : (pvKind
-            ? `点击在右侧栏预览：${fileInfo.path}`
-            : `点击在右侧工作区查看代码：${fileInfo.path}${tipLine}`);
+            ? `点击在右侧栏预览，右键可下载：${fileInfo.path}`
+            : `点击在右侧工作区查看代码，右键可下载：${fileInfo.path}${tipLine}`);
         if (!a.querySelector('.fl-ico')) {
           const label = a.textContent || fileInfo.path.split('/').pop() || 'file';
           a.innerHTML = `${getFileIconHtml(fileInfo.path)}<span class="fl-name">${escHtml(label)}</span>`;
@@ -5560,6 +5562,95 @@
     renderPreviewDrawer({ autoExpandAncestors: false });
   }
 
+  function toLocalDownloadUrl(absPath, fallbackUrl = '') {
+    const base = absPath ? toLocalRawUrl(absPath) : String(fallbackUrl || '').trim();
+    if (!base) return '';
+    return `${base}${base.includes('?') ? '&' : '?'}download=1`;
+  }
+
+  function triggerFileDownload(filePath, filename = '', fallbackUrl = '') {
+    const dlUrl = toLocalDownloadUrl(filePath, fallbackUrl);
+    if (!dlUrl) {
+      toast('当前文件暂不支持下载');
+      return;
+    }
+    const name = filename || (filePath ? filePath.split('/').filter(Boolean).pop() : '') || 'download';
+    const link = document.createElement('a');
+    link.href = dlUrl;
+    link.download = name;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => link.remove(), 200);
+    toast(`开始下载：${name}`);
+  }
+
+  function closeFileContextMenu() {
+    const menu = $('file-ctx-menu');
+    if (menu) {
+      menu.classList.add('hidden');
+      menu.innerHTML = '';
+    }
+  }
+
+  function openFileContextMenu(filePath, clientX, clientY, opts = {}) {
+    const menu = $('file-ctx-menu');
+    if (!menu || !filePath) return;
+    closeConvContextMenu();
+    closeFileContextMenu();
+    const baseName = opts.title || filePath.split('/').filter(Boolean).pop() || filePath;
+    const rawUrl = toLocalRawUrl(filePath);
+    const pvKind = detectPreviewKind(filePath, false);
+    const dlSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+    const eyeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const extSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+    const cpSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    menu.innerHTML = `
+      <button type="button" class="ctx-item" data-file-act="download">${dlSvg}<span class="ctx-label">下载文件</span></button>
+      <button type="button" class="ctx-item" data-file-act="preview">${eyeSvg}<span class="ctx-label">${pvKind && pvKind !== 'download' ? '右侧栏预览' : '右侧栏打开'}</span></button>
+      ${rawUrl ? `<button type="button" class="ctx-item" data-file-act="open-tab">${extSvg}<span class="ctx-label">新标签页打开</span></button>` : ''}
+      <div class="ctx-sep"></div>
+      <button type="button" class="ctx-item" data-file-act="copy-path">${cpSvg}<span class="ctx-label">复制路径</span></button>
+    `;
+    menu.querySelectorAll('.ctx-item').forEach((btn) => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        const act = btn.dataset.fileAct;
+        closeFileContextMenu();
+        if (act === 'download') {
+          triggerFileDownload(filePath, baseName);
+        } else if (act === 'preview') {
+          openPreviewDrawer({
+            id: `file:${filePath}`,
+            kind: (pvKind && !opts.lineStart) ? pvKind : 'code',
+            title: baseName,
+            subtitle: shortPath(filePath),
+            filePath,
+            lineStart: opts.lineStart || 0,
+            lineEnd: opts.lineEnd || 0,
+            url: rawUrl,
+          });
+        } else if (act === 'open-tab' && rawUrl) {
+          window.open(rawUrl, '_blank', 'noopener,noreferrer');
+        } else if (act === 'copy-path') {
+          try {
+            await navigator.clipboard.writeText(filePath);
+            toast('已复制文件路径');
+          } catch {
+            toast('复制失败');
+          }
+        }
+      };
+    });
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth || 168;
+    const mh = menu.offsetHeight || 148;
+    const left = Math.max(8, Math.min(clientX + 2, window.innerWidth - mw - 10));
+    const top = Math.max(8, Math.min(clientY + 2, window.innerHeight - mh - 10));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
   function renderFilesEmptyStage(rootDir) {
     const stage = $('pv-stage');
     const bc = $('pv-breadcrumb');
@@ -5571,6 +5662,7 @@
     $('pv-zoom-bar')?.classList.add('hidden');
     $('btn-pv-reload')?.classList.add('hidden');
     $('btn-pv-wrap')?.classList.add('hidden');
+    $('btn-pv-download')?.classList.add('hidden');
     $('btn-pv-copy')?.classList.add('hidden');
     $('btn-pv-external')?.classList.add('hidden');
     renderFilesTabBar();
@@ -5958,9 +6050,10 @@
           frag.appendChild(row);
           if (isOpen) renderNodes(ent.rel, depth + 1, frag);
         } else {
+          const fullPath = root === '/' ? `/${ent.rel}` : `${root}/${ent.rel}`;
+          row.dataset.filePath = fullPath;
           row.innerHTML = `<span class="pv-tree-chev"></span>${getFileIconHtml(ent.name)}<span class="pv-tree-name">${escHtml(ent.name)}</span>`;
           row.onclick = () => {
-            const fullPath = root === '/' ? `/${ent.rel}` : `${root}/${ent.rel}`;
             const pvKind = detectPreviewKind(fullPath, false);
             openPreviewDrawer({
               id: `file:${fullPath}`,
@@ -5974,6 +6067,11 @@
               url: toLocalRawUrl(fullPath),
               keepTree: true,
             });
+          };
+          row.oncontextmenu = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openFileContextMenu(fullPath, ev.clientX, ev.clientY, { title: ent.name });
           };
           frag.appendChild(row);
         }
@@ -6048,6 +6146,8 @@
     }
     $('pv-zoom-bar')?.classList.toggle('hidden', !(item.kind === 'image' || (item.kind === 'svg' && item.mode === 'render')));
     $('btn-pv-reload')?.classList.toggle('hidden', !(item.kind === 'html' || item.kind === 'pdf'));
+    const canDownload = Boolean(item.filePath || (item.url && !item.isRemote) || item.inlineContent !== null);
+    $('btn-pv-download')?.classList.toggle('hidden', !canDownload);
     $('btn-pv-copy')?.classList.remove('hidden');
     $('btn-pv-external')?.classList.toggle('hidden', !(item.url && item.kind !== 'code'));
     syncPreviewExpandButton();
@@ -6186,7 +6286,7 @@
       return;
     }
 
-    // 5. Video / Audio Native Player
+    // 5. Video / Audio Native Player (with graceful codec fallback + direct download)
     if (item.kind === 'video' || item.kind === 'audio') {
       stage.innerHTML = '';
       const wrap = document.createElement('div');
@@ -6196,6 +6296,19 @@
       media.preload = 'metadata';
       if (item.kind === 'video') media.playsInline = true;
       media.src = item.url;
+      media.onerror = () => {
+        const dlUrl = toLocalDownloadUrl(item.filePath, item.url);
+        wrap.innerHTML = `
+          <div class="pv-empty-state" style="gap:12px;">
+            <div style="font-size:32px;line-height:1;">🎬</div>
+            <div style="font-size:14px;font-weight:600;color:var(--text);">${escHtml(item.title || '视频文件')}</div>
+            <div style="font-size:12px;color:var(--muted);max-width:440px;text-align:center;line-height:1.6;">
+              当前浏览器无法直接解码该视频编码（例如 ProRes / 10-bit / 非 H.264 编码），请下载到本地播放器打开。
+            </div>
+            ${dlUrl ? `<a class="small-btn active" href="${escHtml(dlUrl)}" download style="text-decoration:none;margin-top:4px;">⬇ 直接下载原文件</a>` : ''}
+          </div>
+        `;
+      };
       wrap.appendChild(media);
       stage.appendChild(wrap);
       return;
@@ -6269,6 +6382,27 @@
     localStorage.setItem('pa_pv_wrap', state.previewWordWrap ? '1' : '0');
     $('btn-pv-wrap')?.classList.toggle('active', state.previewWordWrap);
     $('pv-stage')?.querySelector('.pv-source-scroll')?.classList.toggle('is-wrap', state.previewWordWrap);
+  });
+  $('btn-pv-download')?.addEventListener('click', () => {
+    const item = getActivePreviewItem();
+    if (!item) return;
+    if (item.filePath || (item.url && !item.isRemote)) {
+      triggerFileDownload(item.filePath || '', item.title || '', item.url || '');
+      return;
+    }
+    if (item.inlineContent !== null && item.inlineContent !== undefined) {
+      const ext = item.kind === 'svg' ? '.svg' : (item.kind === 'markdown' ? '.md' : '.html');
+      const name = item.title && item.title.includes('.') ? item.title : `${item.title || 'snippet'}${ext}`;
+      const blob = new Blob([String(item.inlineContent)], { type: 'text/plain;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(blobUrl); }, 200);
+      toast(`开始下载：${name}`);
+    }
   });
   $('btn-pv-copy')?.addEventListener('click', async () => {
     const item = getActivePreviewItem();
@@ -13438,6 +13572,7 @@
       closeCodeViewer();
       closeCmdMenu();
       closeConvContextMenu();
+      closeFileContextMenu();
       closeDotEmojiPicker();
       if (state.replyTo) clearDotReplyTo();
       $('pop-cli-model')?.classList.remove('open');
@@ -13521,9 +13656,27 @@
     a.setAttribute('rel', 'noopener noreferrer');
   }, true);
 
+  // Right-click context menu on chat file links (.file-link-chip) for 1-click download / preview / copy path
+  document.addEventListener('contextmenu', (e) => {
+    const a = e.target?.closest?.('a.file-link-chip[data-file-path]');
+    if (!a) return;
+    const fp = (a.dataset.filePath || '').trim();
+    if (!fp) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openFileContextMenu(fp, e.clientX, e.clientY, {
+      title: fp.split('/').filter(Boolean).pop() || (a.textContent || '').trim(),
+      lineStart: parseInt(a.dataset.lineStart || '', 10) || 0,
+      lineEnd: parseInt(a.dataset.lineEnd || '', 10) || 0,
+    });
+  }, true);
+
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#conv-ctx-menu') && !e.target.closest('.act-more')) {
       closeConvContextMenu();
+    }
+    if (!e.target.closest('#file-ctx-menu')) {
+      closeFileContextMenu();
     }
     if (!e.target.closest('#pop-cli-model') && !e.target.closest('#btn-cli-model-trigger') && !e.target.closest('#pre-cli-btn')) {
       $('pop-cli-model').classList.remove('open');

@@ -2158,7 +2158,7 @@ class LocalImageHandler(tornado.web.RequestHandler):
 class LocalRawAssetHandler(tornado.web.RequestHandler):
     """Authenticated read-only streaming raw file server with HTTP Range support (images, HTML + relative assets, Markdown media, PDF, video/audio, downloads)."""
 
-    _MAX_STREAM_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB (streamed in 512 KiB chunks)
+    _MAX_STREAM_BYTES = 10 * 1024 * 1024 * 1024  # 10 GiB (streamed in 512 KiB chunks)
     _CHUNK_BYTES = 512 * 1024
 
     _EXTRA_MIME = {
