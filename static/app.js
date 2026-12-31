@@ -5613,6 +5613,251 @@
     toast(`开始下载：${name}`);
   }
 
+  function triggerFolderDownload(dirPath, folderName) {
+    if (!dirPath) return;
+    const name = (folderName || dirPath.split('/').filter(Boolean).pop() || 'folder') + '.zip';
+    const dlUrl = `/api/fs/download-dir?path=${encodeURIComponent(dirPath)}`;
+    const link = document.createElement('a');
+    link.href = dlUrl;
+    link.download = name;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => link.remove(), 200);
+    toast(`正在打包并下载：${name}`);
+  }
+
+  let _pvUploadTargetDir = '';
+  let _pvUploadTargetRel = '';
+  let _pvActiveUpload = null;
+
+  function setExplorerUploadBar(visible, text = '', pct = 0) {
+    const bar = $('pv-upload-bar');
+    const txt = $('pv-upload-bar-text');
+    const fill = $('pv-upload-bar-fill');
+    if (!bar) return;
+    bar.classList.toggle('hidden', !visible);
+    if (txt && text) txt.textContent = text;
+    if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  }
+
+  function triggerFolderUploadPicker(dirPath, opts = {}) {
+    if (!dirPath) return;
+    _pvUploadTargetDir = dirPath;
+    _pvUploadTargetRel = opts.rel || '';
+    const input = $(opts.directory ? 'pv-folder-dir-input' : 'pv-folder-upload-input');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  }
+
+  async function collectDroppedItems(dataTransfer) {
+    const items = Array.from(dataTransfer?.items || []);
+    const collected = [];
+    const readEntry = (entry, prefix) => new Promise((resolve) => {
+      if (!entry) return resolve();
+      if (entry.isFile) {
+        entry.file(
+          (f) => {
+            collected.push({ file: f, rel: prefix ? `${prefix}/${f.name}` : f.name });
+            resolve();
+          },
+          () => resolve()
+        );
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const dirPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const readBatch = () => {
+          reader.readEntries(
+            async (entries) => {
+              if (!entries || !entries.length) return resolve();
+              for (const child of entries) {
+                await readEntry(child, dirPrefix);
+              }
+              readBatch();
+            },
+            () => resolve()
+          );
+        };
+        readBatch();
+      } else {
+        resolve();
+      }
+    });
+
+    let usedEntries = false;
+    for (const it of items) {
+      if (it.kind === 'file' && typeof it.webkitGetAsEntry === 'function') {
+        const entry = it.webkitGetAsEntry();
+        if (entry) {
+          usedEntries = true;
+          await readEntry(entry, '');
+        }
+      }
+    }
+    if (!usedEntries) {
+      const files = Array.from(dataTransfer?.files || []);
+      for (const f of files) {
+        collected.push({ file: f, rel: f.webkitRelativePath || f.name });
+      }
+    }
+    return collected;
+  }
+
+  function uploadSingleFileToFolder(targetDir, file, relPath, onProgress) {
+    const xhr = new XMLHttpRequest();
+    const promise = new Promise((resolve, reject) => {
+      const fname = file.name || 'upload.bin';
+      const qs = new URLSearchParams({ dir: targetDir, name: fname });
+      if (relPath && relPath.includes('/')) qs.set('rel', relPath);
+      xhr.open('POST', `/api/fs/upload?${qs.toString()}`, true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(fname));
+      xhr.upload.onprogress = (ev) => {
+        if (typeof onProgress === 'function' && ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) {
+          window.location.href = '/login';
+          reject(new Error('Unauthorized'));
+          return;
+        }
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+          resolve(data);
+        } else {
+          reject(new Error(data.error || `上传失败 (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('网络错误，上传中断'));
+      xhr.onabort = () => reject(Object.assign(new Error('已取消上传'), { aborted: true }));
+      xhr.send(file);
+    });
+    return { promise, abort: () => xhr.abort() };
+  }
+
+  async function uploadFilesToFolder(targetDir, rawFiles, opts = {}) {
+    if (!targetDir) return;
+    const list = (rawFiles || [])
+      .map((item) => (item && item.file ? item : { file: item, rel: item?.webkitRelativePath || item?.name || '' }))
+      .filter((x) => x.file);
+    if (!list.length) return;
+
+    const session = { cancelled: false, abortCurrent: null };
+    _pvActiveUpload = session;
+    const total = list.length;
+    let uploadedCount = 0;
+    let lastName = '';
+    const targetName = targetDir.split('/').filter(Boolean).pop() || targetDir;
+
+    try {
+      for (let i = 0; i < total; i++) {
+        if (session.cancelled) break;
+        const { file, rel } = list[i];
+        const label = total > 1 ? `(${i + 1}/${total}) ${file.name}` : file.name;
+        setExplorerUploadBar(true, `上传 ${label} · 0%`, Math.round((i / total) * 100));
+        const { promise, abort } = uploadSingleFileToFolder(targetDir, file, rel, (pct) => {
+          const overall = Math.round(((i + pct / 100) / total) * 100);
+          setExplorerUploadBar(true, `上传 ${label} · ${pct}%`, overall);
+        });
+        session.abortCurrent = abort;
+        const res = await promise;
+        uploadedCount += 1;
+        lastName = res.name || file.name;
+      }
+      if (uploadedCount > 0) {
+        const root = state.previewTreeRoot || getConvWorkspaceRoot();
+        if (opts.rel) {
+          state.previewExpandedDirs.add(opts.rel);
+        } else if (root && targetDir.startsWith(root + '/')) {
+          const relDir = targetDir.slice(root.length + 1).replace(/\/+$/, '');
+          if (relDir) state.previewExpandedDirs.add(relDir);
+        }
+        await syncPreviewExplorerForItem(getActivePreviewItem(), true, {
+          autoExpandAncestors: false,
+          explicitRoot: root,
+        });
+        toast(uploadedCount === 1
+          ? `已上传 ${lastName} 到 ${targetName}`
+          : `已上传 ${uploadedCount} 个文件到 ${targetName}`);
+      }
+    } catch (err) {
+      if (!session.cancelled && !err?.aborted) {
+        toast(`上传失败：${err?.message || '未知错误'}`);
+      } else {
+        toast('已取消上传');
+      }
+      if (uploadedCount > 0) {
+        syncPreviewExplorerForItem(getActivePreviewItem(), true, {
+          autoExpandAncestors: false,
+          explicitRoot: state.previewTreeRoot || getConvWorkspaceRoot(),
+        });
+      }
+    } finally {
+      if (_pvActiveUpload === session) _pvActiveUpload = null;
+      setExplorerUploadBar(false, '', 0);
+    }
+  }
+
+  function openFolderContextMenu(dirPath, clientX, clientY, opts = {}) {
+    const menu = $('file-ctx-menu');
+    if (!menu || !dirPath) return;
+    closeConvContextMenu();
+    closeFileContextMenu();
+    const baseName = opts.title || dirPath.split('/').filter(Boolean).pop() || dirPath;
+    const upSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
+    const upDirSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="12 11 12 17"/><polyline points="9 14 12 11 15 14"/></svg>';
+    const dlSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+    const enterSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>';
+    const cpSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    menu.innerHTML = `
+      <button type="button" class="ctx-item" data-dir-act="upload-files">${upSvg}<span class="ctx-label">上传文件到此文件夹</span></button>
+      <button type="button" class="ctx-item" data-dir-act="upload-dir">${upDirSvg}<span class="ctx-label">上传文件夹到此目录</span></button>
+      <button type="button" class="ctx-item" data-dir-act="download-dir">${dlSvg}<span class="ctx-label">打包下载文件夹 (.zip)</span></button>
+      <button type="button" class="ctx-item" data-dir-act="enter-dir">${enterSvg}<span class="ctx-label">进入此目录</span></button>
+      <div class="ctx-sep"></div>
+      <button type="button" class="ctx-item" data-dir-act="copy-path">${cpSvg}<span class="ctx-label">复制路径</span></button>
+    `;
+    menu.querySelectorAll('.ctx-item').forEach((btn) => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        const act = btn.dataset.dirAct;
+        closeFileContextMenu();
+        if (act === 'upload-files') {
+          triggerFolderUploadPicker(dirPath, { rel: opts.rel || '' });
+        } else if (act === 'upload-dir') {
+          triggerFolderUploadPicker(dirPath, { rel: opts.rel || '', directory: true });
+        } else if (act === 'download-dir') {
+          triggerFolderDownload(dirPath, baseName);
+        } else if (act === 'enter-dir') {
+          navigateFilesRoot(dirPath);
+        } else if (act === 'copy-path') {
+          try {
+            await navigator.clipboard.writeText(dirPath);
+            toast('已复制文件夹路径');
+          } catch {
+            toast('复制失败');
+          }
+        }
+      };
+    });
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth || 196;
+    const mh = menu.offsetHeight || 196;
+    const left = Math.max(8, Math.min(clientX + 2, window.innerWidth - mw - 10));
+    const top = Math.max(8, Math.min(clientY + 2, window.innerHeight - mh - 10));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
   function closeFileContextMenu() {
     const menu = $('file-ctx-menu');
     if (menu) {
@@ -6352,14 +6597,47 @@
         row.title = ent.rel;
 
         if (isDir) {
+          const fullDir = root === '/' ? `/${ent.rel}` : `${root}/${ent.rel}`;
+          row.dataset.dirPath = fullDir;
           const folderSvg = isOpen
             ? '<svg class="pv-tree-folder-ico" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.58L12 7h7a2 2 0 0 1 2 2v1H3V7z" fill="currentColor" opacity="0.55"/><path d="M2.6 10.5A1.5 1.5 0 0 1 4.06 9h15.88a1.5 1.5 0 0 1 1.46 1.84l-1.5 6.5A2 2 0 0 1 17.95 19H6.05a2 2 0 0 1-1.95-1.66l-1.5-6.5a1.5 1.5 0 0 1 0-.34z" fill="currentColor"/></svg>'
             : '<svg class="pv-tree-folder-ico" viewBox="0 0 24 24" fill="none"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.67a2 2 0 0 1 1.41.59L12 6h6.5A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11z" fill="currentColor" opacity="0.92"/></svg>';
-          row.innerHTML = `<span class="pv-tree-chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg></span>${folderSvg}<span class="pv-tree-name">${escHtml(ent.name)}</span>${containsActive ? '<span class="pv-tree-active-dot" title="当前打开的文件位于此文件夹内"></span>' : ''}<button type="button" class="pv-tree-drill-btn" title="进入此目录作为当前层级"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg></button>`;
+          row.innerHTML = `<span class="pv-tree-chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg></span>${folderSvg}<span class="pv-tree-name">${escHtml(ent.name)}</span>${containsActive ? '<span class="pv-tree-active-dot" title="当前打开的文件位于此文件夹内"></span>' : ''}<span class="pv-tree-row-acts"><button type="button" class="pv-tree-act-btn" data-act="upload" title="上传文件到此文件夹"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button><button type="button" class="pv-tree-act-btn" data-act="download" title="打包下载文件夹 (.zip)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button><button type="button" class="pv-tree-drill-btn" title="进入此目录作为当前层级"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg></button></span>`;
+          row.querySelector('[data-act="upload"]').onclick = (e) => {
+            e.stopPropagation();
+            triggerFolderUploadPicker(fullDir, { rel: ent.rel });
+          };
+          row.querySelector('[data-act="download"]').onclick = (e) => {
+            e.stopPropagation();
+            triggerFolderDownload(fullDir, ent.name);
+          };
           row.querySelector('.pv-tree-drill-btn').onclick = (e) => {
             e.stopPropagation();
-            const fullDir = root === '/' ? `/${ent.rel}` : `${root}/${ent.rel}`;
             navigateFilesRoot(fullDir);
+          };
+          row.oncontextmenu = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openFolderContextMenu(fullDir, ev.clientX, ev.clientY, { title: ent.name, rel: ent.rel });
+          };
+          row.ondragover = (ev) => {
+            if (!ev.dataTransfer?.types?.includes('Files')) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.dataTransfer.dropEffect = 'copy';
+            treeEl.classList.remove('is-drop-target');
+            row.classList.add('is-drop-target');
+          };
+          row.ondragleave = (ev) => {
+            if (!row.contains(ev.relatedTarget)) row.classList.remove('is-drop-target');
+          };
+          row.ondrop = async (ev) => {
+            if (!ev.dataTransfer?.types?.includes('Files')) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            row.classList.remove('is-drop-target');
+            const dropped = await collectDroppedItems(ev.dataTransfer);
+            if (dropped.length) uploadFilesToFolder(fullDir, dropped, { rel: ent.rel });
           };
           row.onclick = async () => {
             if (state.previewExpandedDirs.has(ent.rel)) {
@@ -6378,7 +6656,11 @@
         } else {
           const fullPath = root === '/' ? `/${ent.rel}` : `${root}/${ent.rel}`;
           row.dataset.filePath = fullPath;
-          row.innerHTML = `<span class="pv-tree-chev"></span>${getFileIconHtml(ent.name)}<span class="pv-tree-name">${escHtml(ent.name)}</span>`;
+          row.innerHTML = `<span class="pv-tree-chev"></span>${getFileIconHtml(ent.name)}<span class="pv-tree-name">${escHtml(ent.name)}</span><span class="pv-tree-row-acts"><button type="button" class="pv-tree-act-btn" data-act="download-file" title="下载文件"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></span>`;
+          row.querySelector('[data-act="download-file"]').onclick = (e) => {
+            e.stopPropagation();
+            triggerFileDownload(fullPath, ent.name);
+          };
           row.onclick = () => {
             const pvKind = detectPreviewKind(fullPath, false);
             openPreviewDrawer({
@@ -6638,6 +6920,64 @@
       applyDrawerWidth($('side-panel'), getTargetFilesPanelWidth());
     }
   });
+  $('btn-pv-exp-upload')?.addEventListener('click', () => {
+    const root = state.previewTreeRoot || getConvWorkspaceRoot();
+    if (root) triggerFolderUploadPicker(root);
+  });
+  $('btn-pv-exp-download')?.addEventListener('click', () => {
+    const root = state.previewTreeRoot || getConvWorkspaceRoot();
+    if (root) triggerFolderDownload(root, root.split('/').filter(Boolean).pop() || 'folder');
+  });
+  $('btn-pv-upload-cancel')?.addEventListener('click', () => {
+    if (_pvActiveUpload) {
+      _pvActiveUpload.cancelled = true;
+      _pvActiveUpload.abortCurrent?.();
+    }
+  });
+  $('pv-folder-upload-input')?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    const targetDir = _pvUploadTargetDir || state.previewTreeRoot || getConvWorkspaceRoot();
+    const targetRel = _pvUploadTargetRel || '';
+    e.target.value = '';
+    if (files.length && targetDir) {
+      uploadFilesToFolder(targetDir, files, { rel: targetRel });
+    }
+  });
+  $('pv-folder-dir-input')?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    const targetDir = _pvUploadTargetDir || state.previewTreeRoot || getConvWorkspaceRoot();
+    const targetRel = _pvUploadTargetRel || '';
+    e.target.value = '';
+    if (files.length && targetDir) {
+      uploadFilesToFolder(targetDir, files, { rel: targetRel });
+    }
+  });
+  const expTreeEl = $('pv-exp-tree');
+  if (expTreeEl) {
+    expTreeEl.addEventListener('dragover', (ev) => {
+      if (!ev.dataTransfer?.types?.includes('Files')) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+      expTreeEl.classList.add('is-drop-target');
+    });
+    expTreeEl.addEventListener('dragleave', (ev) => {
+      if (!expTreeEl.contains(ev.relatedTarget)) expTreeEl.classList.remove('is-drop-target');
+    });
+    expTreeEl.addEventListener('drop', async (ev) => {
+      if (!ev.dataTransfer?.types?.includes('Files')) return;
+      ev.preventDefault();
+      expTreeEl.classList.remove('is-drop-target');
+      const root = state.previewTreeRoot || getConvWorkspaceRoot();
+      const dropped = await collectDroppedItems(ev.dataTransfer);
+      if (dropped.length && root) uploadFilesToFolder(root, dropped);
+    });
+    expTreeEl.addEventListener('contextmenu', (ev) => {
+      if (ev.target.closest('.pv-tree-row')) return;
+      ev.preventDefault();
+      const root = state.previewTreeRoot || getConvWorkspaceRoot();
+      if (root) openFolderContextMenu(root, ev.clientX, ev.clientY, { title: root.split('/').filter(Boolean).pop() || root });
+    });
+  }
   $('btn-pv-exp-refresh')?.addEventListener('click', () => {
     syncPreviewExplorerForItem(getActivePreviewItem(), true, {
       autoExpandAncestors: false,

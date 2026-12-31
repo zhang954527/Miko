@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Miko (Personal Agent Studio) — Full-Duplex Multi-CLI Hub & Worker Orchestrator."""
 import argparse
+import asyncio
 import base64
 import hmac
 import json
@@ -17,6 +18,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 
 import tornado.ioloop
 import tornado.iostream
@@ -2088,6 +2090,307 @@ class ProjectFileHandler(JsonHandler):
             self.send_json({"error": str(exc)}, status=400)
 
 
+@tornado.web.stream_request_body
+class FsUploadHandler(JsonHandler):
+    """Stream-upload files directly into an allowed workspace folder with atomic rename and zero size cap."""
+
+    _STREAM_MAX_BODY_BYTES = 1024 * 1024 * 1024 * 1024  # 1 TiB — effectively unlimited
+
+    @staticmethod
+    def _is_allowed_dir(path: pathlib.Path) -> bool:
+        if not any(path == r or r in path.parents for r in LocalFileHandler._ALLOWED_ROOTS):
+            return False
+        if any(p in LocalFileHandler._BLOCKED_DIRS for p in path.parts):
+            return False
+        return True
+
+    @staticmethod
+    def _clean_segment(seg: str) -> str:
+        s = (seg or "").strip().replace("\x00", "").replace("/", "_").replace("\\", "_")
+        if not s or s in (".", ".."):
+            return ""
+        return s[:200]
+
+    @staticmethod
+    def _pick_non_colliding(dest_dir: pathlib.Path, filename: str, overwrite: bool) -> pathlib.Path:
+        candidate = dest_dir / filename
+        if overwrite or not candidate.exists():
+            return candidate
+        stem = candidate.stem
+        suffix = candidate.suffix
+        for idx in range(1, 10000):
+            alt = dest_dir / f"{stem} ({idx}){suffix}"
+            if not alt.exists():
+                return alt
+        return dest_dir / f"{stem}_{uuid.uuid4().hex[:6]}{suffix}"
+
+    def prepare(self):
+        self._upload_fh = None
+        self._part_path: Optional[pathlib.Path] = None
+        self._dest_dir: Optional[pathlib.Path] = None
+        self._final_name = ""
+        self._overwrite = False
+        self._upload_size = 0
+        self._upload_done = False
+        self._upload_err: Optional[str] = None
+        self._upload_err_status = 400
+
+        super().prepare()
+        if self._finished:
+            return
+        if self.request.connection is not None:
+            self.request.connection.set_max_body_size(self._STREAM_MAX_BODY_BYTES)
+
+        raw_dir = (self.get_query_argument("dir", "") or "").strip()
+        if not raw_dir:
+            self.send_json({"error": "Missing target directory"}, status=400)
+            return
+        try:
+            base_dir = pathlib.Path(raw_dir).expanduser().resolve()
+        except Exception:
+            self.send_json({"error": "Invalid target directory"}, status=400)
+            return
+        if not self._is_allowed_dir(base_dir):
+            self.send_json({"error": "Access denied"}, status=403)
+            return
+        if not base_dir.is_dir():
+            self.send_json({"error": "Target directory not found"}, status=404)
+            return
+
+        q_name = self.get_query_argument("name", default="")
+        h_name = urllib.parse.unquote(self.request.headers.get("X-File-Name") or "")
+        q_rel = (self.get_query_argument("rel", default="") or "").strip().replace("\\", "/")
+        self._overwrite = self.get_query_argument("overwrite", default="0") in ("1", "true", "yes")
+
+        sub_parts: list[str] = []
+        if q_rel:
+            raw_parts = [p for p in q_rel.split("/") if p]
+            if any(p in (".", "..") for p in raw_parts):
+                self.send_json({"error": "Invalid relative path"}, status=400)
+                return
+            if len(raw_parts) > 1:
+                for p in raw_parts[:-1]:
+                    clean_p = self._clean_segment(p)
+                    if not clean_p or clean_p in LocalFileHandler._BLOCKED_DIRS:
+                        self.send_json({"error": "Blocked directory segment"}, status=403)
+                        return
+                    sub_parts.append(clean_p)
+            leaf_name = self._clean_segment(raw_parts[-1]) if raw_parts else ""
+        else:
+            leaf_name = self._clean_segment(pathlib.Path(q_name or h_name).name)
+
+        if not leaf_name:
+            leaf_name = "upload.bin"
+
+        low_leaf = leaf_name.lower()
+        if any(s in low_leaf for s in LocalFileHandler._BLOCKED_NAME_SUBSTRS):
+            self.send_json({"error": "Protected filename cannot be uploaded"}, status=403)
+            return
+
+        dest_dir = base_dir
+        for sp in sub_parts:
+            dest_dir = dest_dir / sp
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            resolved_dest = dest_dir.resolve()
+            if resolved_dest != base_dir and base_dir not in resolved_dest.parents:
+                self.send_json({"error": "Path escapes target directory"}, status=403)
+                return
+            if not self._is_allowed_dir(resolved_dest):
+                self.send_json({"error": "Access denied"}, status=403)
+                return
+            self._dest_dir = resolved_dest
+            self._final_name = leaf_name
+            self._part_path = resolved_dest / f".miko-upload-{uuid.uuid4().hex[:10]}.part"
+            self._upload_fh = open(self._part_path, "wb")
+        except Exception as exc:
+            self._upload_err = str(exc)
+            self._upload_err_status = 500
+
+    def data_received(self, chunk: bytes):
+        if self._finished or self._upload_err or not chunk:
+            return
+        if self._upload_fh is not None:
+            try:
+                self._upload_fh.write(chunk)
+                self._upload_size += len(chunk)
+            except Exception as exc:
+                self._upload_err = str(exc)
+                self._upload_err_status = 500
+
+    def _cleanup_partial(self):
+        fh = getattr(self, "_upload_fh", None)
+        if fh is not None:
+            self._upload_fh = None
+            try:
+                fh.close()
+            except Exception:
+                pass
+        part = getattr(self, "_part_path", None)
+        if part is not None and not getattr(self, "_upload_done", False):
+            try:
+                part.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    def on_connection_close(self):
+        self._cleanup_partial()
+
+    def on_finish(self):
+        self._cleanup_partial()
+
+    def post(self):
+        try:
+            if self._upload_err:
+                self._cleanup_partial()
+                return self.send_json({"error": self._upload_err}, status=self._upload_err_status)
+            if self._upload_fh is not None:
+                self._upload_fh.close()
+                self._upload_fh = None
+            if self._part_path is None or self._dest_dir is None:
+                self._cleanup_partial()
+                return self.send_json({"error": "Upload not initialized"}, status=400)
+            final_path = self._pick_non_colliding(self._dest_dir, self._final_name, self._overwrite)
+            os.replace(self._part_path, final_path)
+            self._upload_done = True
+            self.send_json(
+                {
+                    "ok": True,
+                    "path": str(final_path),
+                    "dir": str(self._dest_dir),
+                    "name": final_path.name,
+                    "size": self._upload_size,
+                },
+                status=201,
+            )
+        except Exception as exc:
+            self._cleanup_partial()
+            self.send_json({"error": str(exc)}, status=500)
+
+
+class FsDownloadDirHandler(tornado.web.RequestHandler):
+    """Authenticated streaming folder download as a .zip archive."""
+
+    _CHUNK_BYTES = 512 * 1024
+    _SKIP_ARCHIVE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache"}
+    _STORE_ONLY_EXTS = {
+        ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v",
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".heic",
+        ".mp3", ".m4a", ".ogg", ".flac", ".aac",
+        ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".zst",
+        ".pdf", ".woff2", ".blend", ".exr", ".glb",
+    }
+
+    @classmethod
+    def _build_zip(cls, target_dir: pathlib.Path, out_zip: pathlib.Path) -> tuple[int, int]:
+        file_count = 0
+        with zipfile.ZipFile(out_zip, mode="w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+            for cur_root, dirnames, filenames in os.walk(target_dir, followlinks=False):
+                cur_path = pathlib.Path(cur_root)
+                # Filter out blocked / VCS / cache directories in-place
+                kept_dirs = []
+                for d in sorted(dirnames):
+                    if d in cls._SKIP_ARCHIVE_DIRS or d in LocalFileHandler._BLOCKED_DIRS:
+                        continue
+                    d_path = cur_path / d
+                    if d_path.is_symlink():
+                        continue
+                    kept_dirs.append(d)
+                dirnames[:] = kept_dirs
+
+                rel_dir = cur_path.relative_to(target_dir)
+                if rel_dir != pathlib.Path(".") and not filenames and not kept_dirs:
+                    zf.writestr(zipfile.ZipInfo(rel_dir.as_posix().rstrip("/") + "/"), b"")
+
+                for fname in sorted(filenames):
+                    if fname.startswith(".miko-upload-") and fname.endswith(".part"):
+                        continue
+                    low = fname.lower()
+                    if any(s in low for s in LocalFileHandler._BLOCKED_NAME_SUBSTRS):
+                        continue
+                    fpath = cur_path / fname
+                    if fpath.is_symlink():
+                        try:
+                            resolved = fpath.resolve()
+                            if not any(resolved == r or r in resolved.parents for r in LocalFileHandler._ALLOWED_ROOTS):
+                                continue
+                            if not resolved.is_file():
+                                continue
+                        except OSError:
+                            continue
+                    elif not fpath.is_file():
+                        continue
+                    arcname = (rel_dir / fname).as_posix() if rel_dir != pathlib.Path(".") else fname
+                    compress = zipfile.ZIP_STORED if fpath.suffix.lower() in cls._STORE_ONLY_EXTS else zipfile.ZIP_DEFLATED
+                    try:
+                        zf.write(fpath, arcname=arcname, compress_type=compress)
+                        file_count += 1
+                    except OSError:
+                        continue
+        return out_zip.stat().st_size, file_count
+
+    async def get(self):
+        if not _is_authed(self):
+            self.set_status(401)
+            self.finish("Unauthorized")
+            return
+        raw_path = (self.get_query_argument("path", "") or "").strip()
+        if not raw_path:
+            self.set_status(400)
+            self.finish("Missing path")
+            return
+        try:
+            target = pathlib.Path(raw_path).expanduser().resolve()
+        except Exception:
+            self.set_status(400)
+            self.finish("Invalid path")
+            return
+        if not any(target == r or r in target.parents for r in LocalFileHandler._ALLOWED_ROOTS):
+            self.set_status(403)
+            self.finish("Access denied")
+            return
+        if any(p in LocalFileHandler._BLOCKED_DIRS for p in target.parts):
+            self.set_status(403)
+            self.finish("Protected directory cannot be downloaded")
+            return
+        if not target.is_dir():
+            self.set_status(404)
+            self.finish("Directory not found")
+            return
+
+        dl_tmp_dir = get_tmp_dir() / "downloads"
+        dl_tmp_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = dl_tmp_dir / f"miko_dir_{uuid.uuid4().hex[:10]}.zip"
+        try:
+            zip_size, _ = await asyncio.to_thread(self._build_zip, target, zip_path)
+            arc_name = (target.name or "folder") + ".zip"
+            quoted = urllib.parse.quote(arc_name)
+            self.set_header("Content-Type", "application/zip")
+            self.set_header("Content-Disposition", f"attachment; filename*=UTF-8''{quoted}")
+            self.set_header("Content-Length", str(zip_size))
+            self.set_header("X-Content-Type-Options", "nosniff")
+            self.set_header("Cache-Control", "no-store")
+            with zip_path.open("rb") as fp:
+                while True:
+                    chunk = fp.read(self._CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    self.write(chunk)
+                    await self.flush()
+            self.finish()
+        except tornado.iostream.StreamClosedError:
+            pass
+        except Exception as exc:
+            if not self._headers_written:
+                self.set_status(500)
+                self.finish(f"Archive failed: {exc}")
+        finally:
+            try:
+                zip_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
 class LocalFileHandler(JsonHandler):
     """Authenticated read-only local source code viewer for file:// links inside chat messages."""
 
@@ -2812,6 +3115,8 @@ def make_app():
             (r"/api/fs/rules", FsRulesHandler),
             (r"/api/fs/tree", ProjectTreeHandler),
             (r"/api/fs/file", ProjectFileHandler),
+            (r"/api/fs/upload", FsUploadHandler),
+            (r"/api/fs/download-dir", FsDownloadDirHandler),
             (r"/api/uploads", UploadAttachmentHandler),
             (r"/api/codex/mcp", CodexMcpHandler),
             (r"/api/local-file", LocalFileHandler),

@@ -797,8 +797,25 @@
             <div id="pv-explorer" class="pv-explorer">
               <div class="pv-exp-hdr">
                 <span class="pv-exp-root-name" id="pv-exp-root-name">WORKSPACE</span>
-                <button type="button" id="btn-pv-exp-refresh" class="pv-exp-refresh" title="刷新目录树">↻</button>
+                <div class="pv-exp-hdr-acts">
+                  <button type="button" id="btn-pv-exp-upload" class="pv-exp-refresh" title="上传文件到当前目录">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  </button>
+                  <button type="button" id="btn-pv-exp-download" class="pv-exp-refresh" title="打包下载当前目录 (.zip)">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </button>
+                  <button type="button" id="btn-pv-exp-refresh" class="pv-exp-refresh" title="刷新目录树">↻</button>
+                </div>
               </div>
+              <div id="pv-upload-bar" class="pv-upload-bar hidden">
+                <div class="pv-upload-bar-row">
+                  <span id="pv-upload-bar-text" class="pv-upload-bar-text">上传中...</span>
+                  <button type="button" id="btn-pv-upload-cancel" class="pv-upload-bar-cancel" title="取消上传">×</button>
+                </div>
+                <div class="pv-upload-bar-track"><div id="pv-upload-bar-fill" class="pv-upload-bar-fill"></div></div>
+              </div>
+              <input id="pv-folder-upload-input" type="file" multiple style="display:none" />
+              <input id="pv-folder-dir-input" type="file" webkitdirectory directory multiple style="display:none" />
               <div id="pv-exp-tree" class="pv-exp-tree"></div>
             </div>
             <div class="pv-main-col">
