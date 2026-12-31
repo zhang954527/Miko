@@ -2966,11 +2966,25 @@
     setTimeout(() => state.animatingQueueIds.delete(itemId), 420);
   }
 
-  function renderQueueStrip() {
+  function renderQueueStrip(opts = {}) {
     const stack = $('queue-stack');
     if (!stack) return;
+    const force = Boolean(opts && opts.force);
     const convId = state.activeConvId;
     const items = (convId && convId !== DRAFT_CONV_ID && state.queues[convId]) || [];
+
+    const editingStillQueued = Boolean(
+      state.editingQueueItemId && items.some((x) => x.id === state.editingQueueItemId)
+    );
+    if (!force && editingStillQueued) {
+      const liveInp = stack.querySelector('.queue-edit-input');
+      if (liveInp && liveInp.isConnected && stack.dataset.editingConvId === String(convId || '')) {
+        // Keep the live input, IME buffer, and cursor completely untouched during background WS updates!
+        const hdrCount = stack.querySelector('.queue-stack-hdr-count');
+        if (hdrCount) hdrCount.textContent = `排队队列 · ${items.length} 条（按发送顺序依次执行）`;
+        return;
+      }
+    }
 
     // Snapshot previous row vertical positions for crisp FLIP animation on reorder / pin-to-top!
     const prevTops = new Map();
@@ -2980,17 +2994,21 @@
 
     stack.classList.toggle('hidden', items.length === 0);
     stack.innerHTML = '';
-    if (items.length === 0) {
-      state.editingQueueItemId = null;
-      return;
+    if (items.length === 0 || !editingStillQueued) {
+      if (!editingStillQueued) state.editingQueueItemId = null;
+      if (items.length === 0) {
+        stack.dataset.editingConvId = '';
+        return;
+      }
     }
+    stack.dataset.editingConvId = String(convId || '');
 
     const hdr = document.createElement('div');
     hdr.className = 'queue-stack-hdr';
     hdr.innerHTML = `
       <span class="queue-stack-hdr-left">
         <span class="queue-stack-dot"></span>
-        <span>排队队列 · ${items.length} 条（按发送顺序依次执行）</span>
+        <span class="queue-stack-hdr-count">排队队列 · ${items.length} 条（按发送顺序依次执行）</span>
       </span>
       <span style="font-size:11px;color:var(--text-dim);">可置顶 · 立即插入 · 编辑 · 删除</span>
     `;
@@ -3028,15 +3046,24 @@
           </div>
         `;
         const inp = row.querySelector('.queue-edit-input');
+        let imeComposing = false;
+        let imeEndedAt = 0;
         const commitEdit = () => saveQueuedItemEdit(convId, it.id, inp.value);
         const cancelEdit = () => {
           state.editingQueueItemId = null;
-          renderQueueStrip();
+          renderQueueStrip({ force: true });
         };
         row.querySelector('.q-edit-save').onclick = commitEdit;
         row.querySelector('.q-edit-cancel').onclick = cancelEdit;
+        inp.addEventListener('compositionstart', () => { imeComposing = true; });
+        inp.addEventListener('compositionend', () => {
+          imeComposing = false;
+          imeEndedAt = Date.now();
+        });
         inp.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !e.isComposing) {
+          const isIme = imeComposing || e.isComposing || e.keyCode === 229 || (Date.now() - imeEndedAt < 80);
+          if (isIme) return;
+          if (e.key === 'Enter') {
             e.preventDefault();
             commitEdit();
           } else if (e.key === 'Escape') {
@@ -3047,6 +3074,7 @@
         stack.appendChild(row);
         renderedRows.push(row);
         requestAnimationFrame(() => {
+          if (!inp.isConnected) return;
           inp.focus();
           inp.setSelectionRange(inp.value.length, inp.value.length);
         });
@@ -3069,7 +3097,7 @@
       row.querySelector('.q-act-steer').onclick = () => sendQueuedNow(convId, it.id);
       row.querySelector('.q-act-edit').onclick = () => {
         state.editingQueueItemId = it.id;
-        renderQueueStrip();
+        renderQueueStrip({ force: true });
       };
       row.querySelector('.q-act-del').onclick = () => removeQueuedItem(convId, it.id);
       stack.appendChild(row);
@@ -3153,7 +3181,7 @@
       if (Array.isArray(res.queue)) {
         state.queues[convId] = res.queue;
       }
-      renderQueueStrip();
+      renderQueueStrip({ force: true });
       toast('已更新排队内容');
     } catch (e) {
       toast(`保存失败：${e.message}`);
