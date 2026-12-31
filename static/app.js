@@ -1492,7 +1492,7 @@
   function startInlineRename(convId) {
     closeConvContextMenu();
     state.editingConvId = convId;
-    renderSidebar();
+    renderSidebar({ force: true });
   }
 
   function openConvContextMenu(conv, anchorEl) {
@@ -1731,6 +1731,8 @@
     if (isEditing) {
       const inp = el.querySelector('.conv-rename-input');
       let finished = false;
+      let imeComposing = false;
+      let imeEndedAt = 0;
       const finish = async (save) => {
         if (finished) return;
         finished = true;
@@ -1738,17 +1740,32 @@
         state.editingConvId = null;
         if (save && nextTitle && nextTitle !== c.title) {
           await patchConversation(c.id, { title: nextTitle });
+          renderSidebar({ force: true });
         } else {
-          renderSidebar();
+          renderSidebar({ force: true });
         }
       };
       inp.onclick = (e) => e.stopPropagation();
+      inp.addEventListener('compositionstart', () => {
+        imeComposing = true;
+      });
+      inp.addEventListener('compositionend', () => {
+        imeComposing = false;
+        imeEndedAt = Date.now();
+      });
       inp.onkeydown = (e) => {
+        const isIme = imeComposing || e.isComposing || e.keyCode === 229 || (Date.now() - imeEndedAt < 80);
+        if (isIme) return;
         if (e.key === 'Enter') { e.preventDefault(); finish(true); }
         else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
       };
-      inp.onblur = () => finish(true);
+      inp.onblur = () => {
+        // Never commit half-typed text if DOM was detached or user is mid-IME composition
+        if (!inp.isConnected || imeComposing) return;
+        finish(true);
+      };
       requestAnimationFrame(() => {
+        if (!inp.isConnected) return;
         inp.focus();
         inp.select();
       });
@@ -1943,7 +1960,14 @@
       : _t('sidebar.collapse_all', '全部收起');
   }
 
-  function renderSidebar() {
+  function renderSidebar(opts = {}) {
+    const force = Boolean(opts && opts.force);
+    // Do NOT tear down the live inline rename <input> during background WS / polling refreshes!
+    // Otherwise detaching the focused input fires `blur` and auto-commits half-typed IME text.
+    if (!force && state.editingConvId) {
+      const activeInp = document.querySelector('.conv-rename-input');
+      if (activeInp && activeInp.isConnected) return;
+    }
     renderMainAgentCard();
     renderCliFilterStrip();
 
