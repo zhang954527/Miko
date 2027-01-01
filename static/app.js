@@ -3924,6 +3924,8 @@
     const wrap = document.createElement('div');
     wrap.className = `msg ${m.role}` + (m.id && state.animatingMsgIds.has(m.id) ? ' msg-pop-in' : '');
     if (m.id) wrap.dataset.msgId = m.id;
+    const msgFp = msgContentFingerprint(m);
+    if (msgFp) wrap.dataset.msgFp = msgFp.slice(0, 140);
     if (m.role === 'user') {
       if (state.shownUserFooters.has(m.id)) wrap.classList.add('show-footer');
       const replyTo = m.meta && m.meta.reply_to;
@@ -5210,6 +5212,75 @@
   }
 
   // ===== STICKY-BOTTOM READING LOCK & FLOATING SCROLL-TO-BOTTOM BUTTON =====
+  let _bgChatAnchor = null;
+  let _userScrolledSinceResume = false;
+
+  function captureChatReadingAnchor(streamEl = $('chat-stream')) {
+    if (!streamEl || !state.activeConvId || state.activeConvId === DRAFT_CONV_ID) return null;
+    const distFromBottom = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
+    const atBottom = distFromBottom <= 96 || Date.now() < (state.autoScrollUntil || 0);
+    const anchor = {
+      convId: state.activeConvId,
+      atBottom,
+      scrollTop: streamEl.scrollTop,
+      distFromBottom,
+      msgId: '',
+      msgFp: '',
+      msgOffsetTop: 0,
+      ts: Date.now(),
+    };
+    if (!atBottom) {
+      const sRect = streamEl.getBoundingClientRect();
+      const nodes = streamEl.querySelectorAll('#messages-container > .msg');
+      for (const el of nodes) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > sRect.top + 8) {
+          anchor.msgId = el.dataset.msgId || '';
+          anchor.msgFp = el.dataset.msgFp || '';
+          anchor.msgOffsetTop = r.top - sRect.top;
+          break;
+        }
+      }
+    }
+    return anchor;
+  }
+
+  function restoreChatReadingAnchor(anchor, streamEl = $('chat-stream')) {
+    if (!anchor || !streamEl || anchor.convId !== state.activeConvId) return false;
+    if (anchor.atBottom) {
+      streamEl.scrollTop = streamEl.scrollHeight;
+      _lastChatScrollTop = streamEl.scrollTop;
+      updateScrollBottomBtn({ clearUnread: true });
+      return true;
+    }
+    let targetEl = null;
+    if (anchor.msgId) {
+      targetEl = streamEl.querySelector(`#messages-container > .msg[data-msg-id="${CSS.escape(anchor.msgId)}"]`);
+    }
+    if (!targetEl && anchor.msgFp) {
+      const nodes = streamEl.querySelectorAll('#messages-container > .msg');
+      for (const el of nodes) {
+        if (el.dataset.msgFp === anchor.msgFp) {
+          targetEl = el;
+          break;
+        }
+      }
+    }
+    if (targetEl) {
+      const sRect = streamEl.getBoundingClientRect();
+      const eRect = targetEl.getBoundingClientRect();
+      const delta = (eRect.top - sRect.top) - anchor.msgOffsetTop;
+      if (Math.abs(delta) > 0.5) {
+        streamEl.scrollTop = Math.max(0, streamEl.scrollTop + delta);
+      }
+      _lastChatScrollTop = streamEl.scrollTop;
+      return true;
+    }
+    streamEl.scrollTop = Math.max(0, anchor.scrollTop);
+    _lastChatScrollTop = streamEl.scrollTop;
+    return true;
+  }
+
   function isChatStreamNearBottom(streamEl, threshold = 84) {
     if (!streamEl) return true;
     if (Date.now() < (state.autoScrollUntil || 0)) return true;
@@ -5283,9 +5354,10 @@
     const isMainDot = Boolean(conv && conv.is_main);
     container.classList.toggle('is-dot-chat', isMainDot);
 
-    // Snapshot user's reading position BEFORE rebuilding DOM so updates NEVER yank a reading user!
+    // Snapshot user's exact reading anchor BEFORE rebuilding DOM so updates NEVER yank a reading user!
     const prevScrollTop = stream ? stream.scrollTop : 0;
-    const wasNearBottom = isChatStreamNearBottom(stream);
+    const readingAnchor = stream ? captureChatReadingAnchor(stream) : null;
+    const wasNearBottom = Boolean(readingAnchor ? readingAnchor.atBottom : isChatStreamNearBottom(stream));
 
     if (state.loadingConv && state.activeMessages.length === 0 && !state.streamingBlocks) {
       empty.classList.add('hidden');
@@ -5371,8 +5443,10 @@
           updateScrollBottomBtn({ clearUnread: true });
         }
       } else {
-        // Lock user's exact reading scroll position so live updates never bounce the viewport!
-        stream.scrollTop = prevScrollTop;
+        // Lock user's exact reading anchor pixel-accurately (handles native UUID re-seeding & bottom collapse!)
+        if (!restoreChatReadingAnchor(readingAnchor, stream)) {
+          stream.scrollTop = prevScrollTop;
+        }
         updateScrollBottomBtn({ markUnread: Boolean(scrollBottom) });
       }
       _lastChatScrollTop = stream.scrollTop;
@@ -12724,9 +12798,6 @@
               if (prevSig !== nextSig || runningChanged) {
                 renderHeaderAndComposer();
                 renderMessages(nearBottom);
-                if (!nearBottom && stream) {
-                  stream.scrollTop = Math.max(0, prevTop + (stream.scrollHeight - prevH));
-                }
               }
             }
           } else {
@@ -13373,9 +13444,6 @@
         cacheConvMessages(ev.conv_id);
         renderHeaderAndComposer();
         renderMessages(nearBottom);
-        if (!nearBottom && stream) {
-          stream.scrollTop = Math.max(0, prevTop + (stream.scrollHeight - prevH));
-        }
       } else if (ev.conv_id && Array.isArray(ev.messages) && ev.messages.length > 0) {
         // Keep background conversation cache hot with the latest live transcript (To-Do steps + active tools)
         // so switching back to that conversation renders live progress in 0ms!
@@ -15415,20 +15483,50 @@
     const label = (btn.title || btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 48);
     logClientEvent('ui.click', { id, act, label });
   }, { capture: true, passive: true });
-  window.addEventListener('pagehide', () => flushClientLogs(true));
+  window.addEventListener('pagehide', () => {
+    _bgChatAnchor = captureChatReadingAnchor($('chat-stream'));
+    flushClientLogs(true);
+  });
+
+  function restoreBgChatScrollOnResume() {
+    const anchor = _bgChatAnchor;
+    if (!anchor || anchor.convId !== state.activeConvId) return;
+    _userScrolledSinceResume = false;
+    const stream = $('chat-stream');
+    if (anchor.atBottom) {
+      state.autoScrollUntil = Math.max(state.autoScrollUntil || 0, Date.now() + 900);
+    }
+    const apply = () => {
+      if (_chatTouching || _userScrolledSinceResume) return;
+      if (!_bgChatAnchor || _bgChatAnchor.convId !== state.activeConvId) return;
+      restoreChatReadingAnchor(_bgChatAnchor, stream);
+    };
+    requestAnimationFrame(apply);
+    setTimeout(apply, 180);
+  }
+
+  $('chat-stream')?.addEventListener('touchstart', () => {
+    _userScrolledSinceResume = true;
+  }, { passive: true });
+  $('chat-stream')?.addEventListener('wheel', () => {
+    _userScrolledSinceResume = true;
+  }, { passive: true });
 
   // Self-heal WebSocket (catches iPhone Duo / iOS zombie sockets), catch up missed events & restore viewport
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
+      _bgChatAnchor = captureChatReadingAnchor($('chat-stream'));
       flushClientLogs(true);
     } else if (document.visibilityState === 'visible' && wsLive.connectedOnce) {
       logClientEvent('ui.page_visible', { ws_state: state.ws ? state.ws.readyState : -1 });
+      restoreBgChatScrollOnResume();
       probeWsAndResync();
       setTimeout(resetRootScrollIfIdle, 150);
     }
   });
   window.addEventListener('pageshow', (e) => {
     if (e.persisted || wsLive.connectedOnce) {
+      restoreBgChatScrollOnResume();
       probeWsAndResync();
       setTimeout(resetRootScrollIfIdle, 150);
     }
