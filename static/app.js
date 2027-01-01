@@ -4889,6 +4889,14 @@
       const oldestKey = state.convMsgCache.keys().next().value;
       if (oldestKey && oldestKey !== convId) state.convMsgCache.delete(oldestKey);
     }
+    let streamSnap = null;
+    if (Array.isArray(state.streamingBlocks) && state.streamingBlocks.length > 0) {
+      try {
+        streamSnap = JSON.parse(JSON.stringify(state.streamingBlocks));
+      } catch {
+        streamSnap = state.streamingBlocks.slice();
+      }
+    }
     state.convMsgCache.set(convId, {
       messages: state.activeMessages.slice(-24),
       hasMore: state.hasMoreMessages || state.activeMessages.length > 24,
@@ -4896,6 +4904,8 @@
         ? (state.activeMessages[state.activeMessages.length - 24]?.rowid || state.oldestMsgCursor)
         : state.oldestMsgCursor,
       totalCount: state.totalMsgCount,
+      streamingBlocks: streamSnap,
+      externalRunning: Boolean(state.externalRunning),
     });
   }
 
@@ -5230,15 +5240,21 @@
     }
 
     const allMsgs = state.activeMessages.map((m) => ({ ...m }));
+    const isConvActivelyRunning = Boolean(
+      state.externalRunning
+      || (conv && !conv.is_main && conv.status === 'running')
+    );
     if (state.streamingBlocks) {
       allMsgs.push({ id: '__streaming__', role: 'assistant', source: 'chat', blocks: state.streamingBlocks, meta: {}, streaming: true });
-    } else if (state.externalRunning && allMsgs.length > 0) {
+    } else if (isConvActivelyRunning && allMsgs.length > 0) {
       const tail = allMsgs[allMsgs.length - 1];
       if (tail.role === 'assistant') {
         const nonMeta = (tail.blocks || []).filter((b) => b.type !== 'meta');
         const endsWithText = nonMeta.length > 0 && nonMeta[nonMeta.length - 1].type === 'text';
         if (!endsWithText) {
           tail.streaming = true;
+        } else {
+          allMsgs.push({ id: '__ext_streaming__', role: 'assistant', source: 'chat', blocks: [], meta: {}, streaming: true });
         }
       } else if (tail.role === 'user') {
         allMsgs.push({ id: '__ext_streaming__', role: 'assistant', source: 'chat', blocks: [], meta: {}, streaming: true });
@@ -11049,11 +11065,10 @@
 
     const reqSeq = ++state.selectReqSeq;
     state.activeConvId = convId;
-    state.externalRunning = false;
-    state.streamingBlocks = null;
     state.loadingEarlier = false;
 
     const knownConv = state.conversations.find((c) => c.id === convId);
+    const knownRunning = Boolean(knownConv && !knownConv.is_main && isRunningStatus(knownConv.status));
     if (state.activePanel === 'files') {
       loadFilesTree();
     }
@@ -11067,19 +11082,26 @@
       }
     }
 
-    // INSTANT 0ms UI switch: show cached messages immediately if available, else show crisp spinner!
+    // INSTANT 0ms UI switch: preserve cached messages AND live streaming blocks / To-Do steps so
+    // switching back to a running session never blanks out the active progress while hydrating!
     const cached = state.convMsgCache.get(convId);
     if (cached) {
       state.activeMessages = cached.messages || [];
       state.hasMoreMessages = Boolean(cached.hasMore);
       state.oldestMsgCursor = cached.oldestCursor || null;
       state.totalMsgCount = cached.totalCount || state.activeMessages.length;
+      state.streamingBlocks = (knownRunning && Array.isArray(cached.streamingBlocks) && cached.streamingBlocks.length)
+        ? cached.streamingBlocks
+        : null;
+      state.externalRunning = !state.streamingBlocks && Boolean(knownRunning && (cached.externalRunning || knownConv?.status === 'running'));
       state.loadingConv = false;
     } else {
       state.activeMessages = [];
       state.hasMoreMessages = false;
       state.oldestMsgCursor = null;
       state.totalMsgCount = 0;
+      state.streamingBlocks = null;
+      state.externalRunning = Boolean(knownRunning && knownConv?.status === 'running');
       state.loadingConv = true;
     }
 
@@ -13284,6 +13306,18 @@
         if (!nearBottom && stream) {
           stream.scrollTop = Math.max(0, prevTop + (stream.scrollHeight - prevH));
         }
+      } else if (ev.conv_id && Array.isArray(ev.messages) && ev.messages.length > 0) {
+        // Keep background conversation cache hot with the latest live transcript (To-Do steps + active tools)
+        // so switching back to that conversation renders live progress in 0ms!
+        const incoming = ev.messages.slice(-24);
+        state.convMsgCache.set(ev.conv_id, {
+          messages: incoming,
+          hasMore: Boolean(ev.hasMore || (ev.totalCount || 0) > incoming.length),
+          oldestCursor: incoming.length ? (incoming[0].rowid || ev.oldestCursor || null) : null,
+          totalCount: ev.totalCount || incoming.length,
+          streamingBlocks: null,
+          externalRunning: Boolean(ev.externalRunning),
+        });
       } else if (ev.conv_id) {
         state.convMsgCache.delete(ev.conv_id);
       }

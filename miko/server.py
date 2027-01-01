@@ -864,11 +864,27 @@ class ConversationItemHandler(JsonHandler):
                 sig = get_native_transcript_sig(conv["cli_type"], conv["external_session_id"])
                 with _NATIVE_SYNC_LOCK:
                     prev_sig = (_NATIVE_SYNC_STATE.get(conv_id) or {}).get("sig")
+                sig_changed = sig is not None and sig != prev_sig
                 status_mismatch = (
                     (ext_state in ("running", "waiting") and db_st != ext_state)
                     or (ext_state == "done" and db_st in ("running", "waiting"))
                 )
-                if (sig is not None and sig != prev_sig) or status_mismatch:
+                # For actively running native/woken-up sessions with new transcript bytes on disk,
+                # sync inline (~10-30ms in executor) so live To-Do steps & active tool progress appear
+                # immediately in the initial response instead of showing a blank gap for 1-3 seconds!
+                if (
+                    ENGINES.get_active_turn(conv_id) is None
+                    and (ext_state == "running" or db_st == "running")
+                    and (sig_changed or status_mismatch)
+                ):
+                    loop = tornado.ioloop.IOLoop.current()
+                    changed, ext_state = await loop.run_in_executor(
+                        None, lambda: _sync_conv_if_native_changed(conv, force=False)
+                    )
+                    if changed:
+                        conv = STORE.get_conversation(conv_id) or conv
+                        messages, has_more, oldest_cursor, total_count = STORE.list_messages_page(conv_id, limit=limit)
+                elif sig_changed or status_mismatch:
                     _trigger_bg_native_sync(conv_id)
         if before_rowid is not None:
             return self.send_json(
