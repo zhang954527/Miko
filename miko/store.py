@@ -333,7 +333,7 @@ class Store:
                 self._conn.execute("ALTER TABLE conversations ADD COLUMN project_name TEXT NOT NULL DEFAULT ''")
             # Record & reset stale running statuses on server restart so interrupted tasks can be reported cleanly
             interrupted_rows = self._conn.execute(
-                "SELECT id, title, is_bg_job FROM conversations WHERE is_main = 0 AND is_side_chat = 0 AND status IN ('running', 'queued', 'needs_approval')"
+                "SELECT id, title, is_bg_job, cli_type, external_session_id FROM conversations WHERE is_main = 0 AND is_side_chat = 0 AND status IN ('running', 'queued', 'needs_approval')"
             ).fetchall()
             self.interrupted_on_boot = [dict(r) for r in interrupted_rows]
             self._conn.execute(
@@ -601,8 +601,9 @@ class Store:
                     CASE status
                         WHEN 'running' THEN 0
                         WHEN 'needs_approval' THEN 1
-                        WHEN 'queued' THEN 2
-                        ELSE 3
+                        WHEN 'waiting' THEN 2
+                        WHEN 'queued' THEN 3
+                        ELSE 4
                     END ASC,
                     pinned DESC,
                     CASE WHEN pinned = 1 THEN pin_order ELSE 0 END ASC,
@@ -618,17 +619,18 @@ class Store:
             rows = self._conn.execute(
                 "SELECT cli_type, purpose, status, COUNT(*) AS cnt FROM conversations WHERE is_main = 0 AND is_side_chat = 0 AND is_bg_job = 0 GROUP BY cli_type, purpose, status"
             ).fetchall()
-        by_cli = {k: {"total": 0, "running": 0, "done": 0, "error": 0} for k in CLI_PROFILES}
+        by_cli = {k: {"total": 0, "running": 0, "waiting": 0, "done": 0, "error": 0} for k in CLI_PROFILES}
         by_purpose = {}
         total = 0
         running = 0
+        waiting = 0
         for r in rows:
             c = r["cnt"]
             total += c
             ct = r["cli_type"] or "agy"
             if ct not in by_cli:
                 if ct.startswith("w:"):
-                    by_cli[ct] = {"total": 0, "running": 0, "done": 0, "error": 0}
+                    by_cli[ct] = {"total": 0, "running": 0, "waiting": 0, "done": 0, "error": 0}
                 else:
                     ct = "agy"
             by_cli[ct]["total"] += c
@@ -636,16 +638,21 @@ class Store:
             if st in ("running", "queued", "needs_approval"):
                 running += c
                 by_cli[ct]["running"] += c
+            elif st == "waiting":
+                waiting += c
+                by_cli[ct]["waiting"] += c
             elif st == "error":
                 by_cli[ct]["error"] += c
             elif st in ("done", "idle"):
                 by_cli[ct]["done"] += c
             p = r["purpose"] or "日常协作"
-            entry = by_purpose.setdefault(p, {"total": 0, "running": 0})
+            entry = by_purpose.setdefault(p, {"total": 0, "running": 0, "waiting": 0})
             entry["total"] += c
             if st in ("running", "queued", "needs_approval"):
                 entry["running"] += c
-        return {"total": total, "running": running, "byCli": by_cli, "byPurpose": by_purpose}
+            elif st == "waiting":
+                entry["waiting"] += c
+        return {"total": total, "running": running, "waiting": waiting, "byCli": by_cli, "byPurpose": by_purpose}
 
     def get_conversation(self, conv_id):
         with self._lock:

@@ -599,6 +599,42 @@ html[data-theme="cream"] .group-add-btn:hover { background: rgba(0, 0, 0, 0.08);
 .agy-dots-running i:nth-child(3) { animation-delay: 0.45s; }
 @keyframes agyDotPulse { 0%,100% { opacity: 0.3; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.1); } }
 
+.agy-waiting-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1.5px 6px; border-radius: 999px;
+  font-size: 10px; font-weight: 550; line-height: 1.3; white-space: nowrap;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.13);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+.agy-waiting-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+  background: #f59e0b; display: inline-block;
+  box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45);
+  animation: agyWaitPulse 2.2s ease-in-out infinite;
+}
+@keyframes agyWaitPulse {
+  0%, 100% { opacity: 0.55; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.42); }
+  50% { opacity: 1; box-shadow: 0 0 0 4px rgba(245, 158, 11, 0); }
+}
+html[data-theme="light"] .agy-waiting-pill { color: #b45309; background: #fffbeb; border-color: rgba(217, 119, 6, 0.28); }
+html[data-theme="cream"] .agy-waiting-pill { color: #b45309; background: #fef7ea; border-color: rgba(217, 119, 6, 0.30); }
+
+.agy-waiting-banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin: 12px 0 4px; padding: 10px 14px; border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.24);
+}
+.agy-waiting-banner .agy-waiting-dot { margin-top: 5px; width: 7px; height: 7px; }
+.agy-waiting-banner-body { min-width: 0; }
+.agy-waiting-banner-title { font-size: 12.5px; font-weight: 600; color: #f59e0b; line-height: 1.35; }
+.agy-waiting-banner-sub { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; margin-top: 2px; }
+html[data-theme="light"] .agy-waiting-banner { background: #fffbeb; border-color: rgba(217, 119, 6, 0.24); }
+html[data-theme="light"] .agy-waiting-banner-title { color: #b45309; }
+html[data-theme="cream"] .agy-waiting-banner { background: #fdf6e9; border-color: rgba(217, 119, 6, 0.26); }
+html[data-theme="cream"] .agy-waiting-banner-title { color: #a15211; }
+
 .conv-item-actions {
   position: absolute; right: 5px; top: 4.5px; display: flex; align-items: center; gap: 2px;
   opacity: 0; pointer-events: none; background: linear-gradient(90deg, transparent 0%, #191b22 30%); padding-left: 24px;
@@ -1403,6 +1439,28 @@ html[data-theme="cream"] .cv-line-hl { background: rgba(232, 106, 74, 0.11); }
 .step-icon.pending { border: 1.5px solid rgba(255, 255, 255, 0.38); }
 .step-icon.failed { background: rgba(242, 139, 130, 0.18); color: var(--red); border: 1px solid rgba(242, 139, 130, 0.4); }
 .step-icon.skipped { background: rgba(255, 255, 255, 0.06); color: var(--text-dim); }
+.step-icon.waiting {
+  border: 1.5px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  position: relative;
+}
+.step-icon.waiting::after {
+  content: '';
+  width: 5px; height: 5px; border-radius: 50%;
+  background: #f59e0b;
+  animation: agyWaitPulse 2.2s ease-in-out infinite;
+}
+.step-icon.paused {
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  background: rgba(148, 163, 184, 0.14);
+}
+.step-icon.paused::after {
+  content: '';
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--text-dim);
+}
+.step-row.waiting { color: var(--text-strong); }
+.step-row.paused { color: var(--text-muted); }
 .step-dots-running {
   width: 15px; height: 15px; flex-shrink: 0;
   display: grid; grid-template-columns: repeat(2, 4px); grid-template-rows: repeat(2, 4px);

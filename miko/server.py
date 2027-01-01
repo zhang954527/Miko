@@ -53,6 +53,7 @@ from miko.engine_manager import EngineManager
 from miko.feishu_bridge import FeishuBridge
 from miko.git_worktree import WorktreeManager
 from miko.history_sync import (
+    get_native_session_state,
     get_native_transcript_sig,
     is_native_session_running,
     load_native_messages,
@@ -102,19 +103,19 @@ _IMAGE_MIME_BY_EXT = {
 
 
 def _sync_conv_if_native_changed(conv, force=False):
-    """Incrementally re-sync a native CLI conversation whenever its on-disk transcript file changes.
-    Returns (changed: bool, external_running: bool).
+    """Incrementally re-sync a native CLI conversation whenever its on-disk transcript file or state changes.
+    Returns (changed: bool, external_state: str ['running' | 'waiting' | 'done']).
     """
     if not conv or conv.get("is_main") or not conv.get("external_session_id"):
-        return False, False
+        return False, "done"
     conv_id = conv["id"]
     if ENGINES.get_active_turn(conv_id) is not None:
-        return False, False
+        return False, "running"
 
     cli_type = conv["cli_type"]
     ext_id = conv["external_session_id"]
     db_status = conv.get("status") or "done"
-    db_running = db_status == "running"
+    db_active = db_status in ("running", "waiting")
 
     # Remote Worker CLI bidirectional history sync (e.g. MacBook Codex / Agy)
     if is_remote_cli_type(cli_type):
@@ -122,74 +123,73 @@ def _sync_conv_if_native_changed(conv, force=False):
         with _NATIVE_SYNC_LOCK:
             prev = _NATIVE_SYNC_STATE.get(conv_id) or {}
             prev_sig = prev.get("sig")
-            prev_running = bool(prev.get("running"))
+            prev_state = prev.get("state") or ("running" if prev.get("running") else "done")
         hist = WORKER_HUB.fetch_worker_history_messages(
             node_id, base_cli, ext_id, prev_sig=None if force else prev_sig
         )
         if not hist:
-            return False, prev_running
+            return False, prev_state
         sig = tuple(hist["sig"]) if isinstance(hist.get("sig"), (list, tuple)) else None
-        ext_running = bool(hist.get("running"))
+        ext_state = str(hist.get("state") or ("running" if hist.get("running") else "done"))
+        ext_active = ext_state in ("running", "waiting")
         changed = bool(hist.get("changed"))
         msgs = hist.get("messages") or []
         status_needs_sync = (
-            (ext_running != prev_running)
-            or (ext_running and db_status != "running")
-            or ((not ext_running) and db_running)
+            (ext_state != prev_state)
+            or (ext_active and db_status != ext_state)
+            or ((not ext_active) and db_active)
         )
         if changed and msgs:
             STORE.seed_native_messages(conv_id, msgs, replace=True)
             asst_ts = max((float(m.get("created_at") or 0) for m in msgs if m.get("role") == "assistant"), default=0.0)
             last_ts = asst_ts or max((float(m.get("created_at") or 0) for m in msgs), default=0.0)
             upd = {}
-            new_status = "running" if ext_running else "done"
-            if db_status != new_status and (ext_running or db_running or db_status != "error"):
-                upd["status"] = new_status
+            if db_status != ext_state and (ext_active or db_active or db_status != "error"):
+                upd["status"] = ext_state
             cur_upd = float(conv.get("updated_at") or 0)
             if last_ts > 0 and abs(last_ts - cur_upd) > 1.0:
                 upd["updated_at"] = last_ts
             if upd:
                 STORE.update_conversation(conv_id, **upd)
         elif status_needs_sync:
-            new_status = "running" if ext_running else "done"
-            if (ext_running and db_status != "running") or ((not ext_running) and db_running):
-                STORE.update_conversation(conv_id, status=new_status)
+            if (ext_active and db_status != ext_state) or ((not ext_active) and db_active):
+                STORE.update_conversation(conv_id, status=ext_state)
         with _NATIVE_SYNC_LOCK:
-            _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "running": ext_running}
-        return bool((changed and msgs) or status_needs_sync), ext_running
+            _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "state": ext_state, "running": ext_state == "running"}
+        return bool((changed and msgs) or status_needs_sync), ext_state
 
     sig = get_native_transcript_sig(cli_type, ext_id)
     with _NATIVE_SYNC_LOCK:
         prev = _NATIVE_SYNC_STATE.get(conv_id) or {}
         prev_sig = prev.get("sig")
-        prev_running = bool(prev.get("running"))
+        prev_state = prev.get("state") or ("running" if prev.get("running") else "done")
 
     sig_changed = bool(sig is not None and sig != prev_sig)
     if not force and not sig_changed:
-        # Still check if external RUNNING status flipped (e.g. just finished or stale DB running flag)
-        ext_running = is_native_session_running(cli_type, ext_id)
+        ext_state = get_native_session_state(cli_type, ext_id)
+        ext_active = ext_state in ("running", "waiting")
         status_needs_sync = (
-            (ext_running != prev_running)
-            or (ext_running and db_status != "running")
-            or ((not ext_running) and db_running)
+            (ext_state != prev_state)
+            or (ext_active and db_status != ext_state)
+            or ((not ext_active) and db_active)
         )
         if status_needs_sync:
             with _NATIVE_SYNC_LOCK:
-                _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "running": ext_running}
-            new_status = "running" if ext_running else "done"
-            if (ext_running and db_status != "running") or ((not ext_running) and db_running):
-                STORE.update_conversation(conv_id, status=new_status)
-            return True, ext_running
-        return False, ext_running
+                _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "state": ext_state, "running": ext_state == "running"}
+            if (ext_active and db_status != ext_state) or ((not ext_active) and db_active):
+                STORE.update_conversation(conv_id, status=ext_state)
+            return True, ext_state
+        return False, ext_state
 
     native_msgs = load_native_messages(cli_type, ext_id)
     if not native_msgs and cli_type in ("agy", "agy-ark"):
         native_msgs = ENGINES.load_acp_history(cli_type, ext_id, conv.get("cwd"))
-    ext_running = is_native_session_running(cli_type, ext_id, parsed_msgs=native_msgs)
+    ext_state = get_native_session_state(cli_type, ext_id, parsed_msgs=native_msgs)
+    ext_active = ext_state in ("running", "waiting")
     status_needs_sync = (
-        (ext_running != prev_running)
-        or (ext_running and db_status != "running")
-        or ((not ext_running) and db_running)
+        (ext_state != prev_state)
+        or (ext_active and db_status != ext_state)
+        or ((not ext_active) and db_active)
     )
 
     if native_msgs:
@@ -201,22 +201,20 @@ def _sync_conv_if_native_changed(conv, force=False):
         )
         last_ts = asst_ts or max((float(m.get("created_at") or 0) for m in native_msgs), default=0.0)
         upd = {}
-        new_status = "running" if ext_running else "done"
-        if db_status != new_status and (ext_running or db_running or db_status != "error"):
-            upd["status"] = new_status
+        if db_status != ext_state and (ext_active or db_active or db_status != "error"):
+            upd["status"] = ext_state
         cur_upd = float(conv.get("updated_at") or 0)
         if last_ts > 0 and abs(last_ts - cur_upd) > 1.0:
             upd["updated_at"] = last_ts
         if upd:
             STORE.update_conversation(conv_id, **upd)
     elif status_needs_sync:
-        new_status = "running" if ext_running else "done"
-        if (ext_running and db_status != "running") or ((not ext_running) and db_running):
-            STORE.update_conversation(conv_id, status=new_status)
+        if (ext_active and db_status != ext_state) or ((not ext_active) and db_active):
+            STORE.update_conversation(conv_id, status=ext_state)
 
     with _NATIVE_SYNC_LOCK:
-        _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "running": ext_running}
-    return bool(native_msgs or status_needs_sync), ext_running
+        _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "state": ext_state, "running": ext_state == "running"}
+    return bool(native_msgs or status_needs_sync), ext_state
 
 
 def _trigger_bg_native_sync(conv_id):
@@ -228,7 +226,7 @@ def _trigger_bg_native_sync(conv_id):
                 return
             if ENGINES.get_active_turn(conv_id) is not None:
                 return
-            changed, ext_running = _sync_conv_if_native_changed(conv, force=False)
+            changed, ext_state = _sync_conv_if_native_changed(conv, force=False)
             if changed:
                 fresh_conv = STORE.get_conversation(conv_id)
                 msgs, has_more, oldest_cursor, total_count = STORE.list_messages_page(conv_id, limit=12)
@@ -241,7 +239,8 @@ def _trigger_bg_native_sync(conv_id):
                         "hasMore": has_more,
                         "oldestCursor": oldest_cursor,
                         "totalCount": total_count,
-                        "externalRunning": ext_running,
+                        "externalRunning": ext_state == "running",
+                        "externalState": ext_state,
                         "fleetStats": STORE.get_fleet_stats(),
                     }
                 )
@@ -251,7 +250,7 @@ def _trigger_bg_native_sync(conv_id):
 
 
 def _native_live_tail_loop():
-    """Lightweight live sync daemon for watched + externally-running native/remote CLI sessions + periodic remote Worker history list sync."""
+    """Lightweight live sync daemon for watched + running/waiting native/remote CLI sessions + periodic error reconciliation."""
     tick = 0
     while not _LIVE_TAIL_STOP.wait(1.2):
         tick += 1
@@ -261,17 +260,33 @@ def _native_live_tail_loop():
                 for c in list(EVENT_CLIENTS)
                 if getattr(c, "watched_conv_id", None)
             }
-            # Also reconcile any unwatched native/remote CLI sessions currently marked 'running' in SQLite
-            # so they automatically leave "运行中置顶" as soon as they finish, without requiring the user to click in.
-            for rc in STORE.list_conversations(status="running", limit=100):
-                cid = rc.get("id")
-                if (
-                    cid
-                    and not rc.get("is_main")
-                    and rc.get("external_session_id")
-                    and ENGINES.get_active_turn(cid) is None
-                ):
-                    candidate_ids.add(cid)
+            # Reconcile all unwatched native/remote CLI sessions currently marked 'running' or 'waiting'
+            # so waiting sessions automatically wake up into 'running' and finished sessions cleanly leave active top.
+            for st_key in ("running", "waiting"):
+                for rc in STORE.list_conversations(status=st_key, limit=100):
+                    cid = rc.get("id")
+                    if (
+                        cid
+                        and not rc.get("is_main")
+                        and rc.get("external_session_id")
+                        and ENGINES.get_active_turn(cid) is None
+                    ):
+                        candidate_ids.add(cid)
+            # Every ~6s, also check recent 'error' sessions so any session that recovered or kept running
+            # natively in agy/codex flips out of stale red-dot immediately without waiting for user click.
+            if tick % 5 == 0:
+                cutoff = time.time() - 86400.0
+                for ec in STORE.list_conversations(status="error", limit=40):
+                    cid = ec.get("id")
+                    if (
+                        cid
+                        and not ec.get("is_main")
+                        and ec.get("external_session_id")
+                        and not is_remote_cli_type(ec.get("cli_type") or "")
+                        and float(ec.get("updated_at") or 0) >= cutoff
+                        and ENGINES.get_active_turn(cid) is None
+                    ):
+                        candidate_ids.add(cid)
 
             for conv_id in candidate_ids:
                 conv = STORE.get_conversation(conv_id)
@@ -282,7 +297,7 @@ def _native_live_tail_loop():
                 # Poll remote Worker sessions every ~2.4s (every 2nd tick) using lightweight prev_sig check
                 if is_remote_cli_type(conv.get("cli_type") or "") and (tick % 2 != 0):
                     continue
-                changed, ext_running = _sync_conv_if_native_changed(conv, force=False)
+                changed, ext_state = _sync_conv_if_native_changed(conv, force=False)
                 if changed:
                     fresh_conv = STORE.get_conversation(conv_id)
                     msgs, has_more, oldest_cursor, total_count = STORE.list_messages_page(conv_id, limit=12)
@@ -295,7 +310,8 @@ def _native_live_tail_loop():
                             "hasMore": has_more,
                             "oldestCursor": oldest_cursor,
                             "totalCount": total_count,
-                            "externalRunning": ext_running,
+                            "externalRunning": ext_state == "running",
+                            "externalState": ext_state,
                             "fleetStats": STORE.get_fleet_stats(),
                         }
                     )
@@ -827,14 +843,14 @@ class ConversationItemHandler(JsonHandler):
         messages, has_more, oldest_cursor, total_count = STORE.list_messages_page(
             conv_id, limit=limit, before_rowid=before_rowid
         )
-        ext_running = False
+        ext_state = "done"
         # Fast-path: return cached SQLite page immediately (<5ms) and sync changed native transcripts in background!
         # Only block inline (in executor, never blocking IOLoop!) when this native session has zero cached messages yet (or explicit sync=1).
         if before_rowid is None and conv.get("external_session_id") and not conv["is_main"]:
             is_remote = is_remote_cli_type(conv["cli_type"])
             if total_count == 0 or force_sync:
                 loop = tornado.ioloop.IOLoop.current()
-                changed, ext_running = await loop.run_in_executor(
+                changed, ext_state = await loop.run_in_executor(
                     None, lambda: _sync_conv_if_native_changed(conv, force=True)
                 )
                 if changed:
@@ -843,11 +859,16 @@ class ConversationItemHandler(JsonHandler):
             elif is_remote:
                 _trigger_bg_native_sync(conv_id)
             else:
-                ext_running = is_native_session_running(conv["cli_type"], conv["external_session_id"])
+                ext_state = get_native_session_state(conv["cli_type"], conv["external_session_id"])
+                db_st = conv.get("status") or "done"
                 sig = get_native_transcript_sig(conv["cli_type"], conv["external_session_id"])
                 with _NATIVE_SYNC_LOCK:
                     prev_sig = (_NATIVE_SYNC_STATE.get(conv_id) or {}).get("sig")
-                if sig is not None and sig != prev_sig:
+                status_mismatch = (
+                    (ext_state in ("running", "waiting") and db_st != ext_state)
+                    or (ext_state == "done" and db_st in ("running", "waiting"))
+                )
+                if (sig is not None and sig != prev_sig) or status_mismatch:
                     _trigger_bg_native_sync(conv_id)
         if before_rowid is not None:
             return self.send_json(
@@ -864,7 +885,8 @@ class ConversationItemHandler(JsonHandler):
             "totalCount": total_count,
             "pendingPermissions": ENGINES.list_pending_permissions(conv_id),
             "queue": ENGINES.list_queue(conv_id),
-            "externalRunning": ext_running,
+            "externalRunning": ext_state == "running",
+            "externalState": ext_state,
         }
         if conv.get("is_main"):
             payload["dotBgJobs"] = FRONTDESK.list_active_jobs()
@@ -3219,17 +3241,35 @@ def make_app():
 
 
 def _recover_interrupted_sessions_on_startup():
-    """Report any conversations that were still running when the previous process exited."""
+    """Report any conversations that were genuinely interrupted when the previous process exited.
+    Sessions still actively running or waiting in an external native daemon (e.g. agy) are
+    restored immediately to their real state instead of being left as a false red error dot.
+    """
     try:
         interrupted = getattr(STORE, "interrupted_on_boot", None) or []
         if not interrupted:
             return
         names = []
+        restored = []
         for c in interrupted:
-            names.append(c.get("title") or c["id"][:8])
-            todo = STORE.get_todo_by_conv(c["id"])
+            cid = c["id"]
+            cli_type = c.get("cli_type") or ""
+            ext_id = c.get("external_session_id") or ""
+            if ext_id and not is_remote_cli_type(cli_type):
+                try:
+                    native_state = get_native_session_state(cli_type, ext_id)
+                except Exception:
+                    native_state = "done"
+                if native_state in ("running", "waiting"):
+                    STORE.update_conversation(cid, status=native_state)
+                    restored.append((c.get("title") or cid[:8], native_state))
+                    continue
+            names.append(c.get("title") or cid[:8])
+            todo = STORE.get_todo_by_conv(cid)
             if todo and todo.get("status") == "in_progress":
                 STORE.update_todo(todo["id"], status="todo", summary="服务重启导致中途中断，可发「继续」恢复")
+        if restored:
+            LOG.info("Restored %d live native sessions across restart: %s", len(restored), restored)
         main = STORE.get_main_conversation()
         if main and names:
             bullet_lines = "\n".join(f"- **{n}**" for n in names[:8])
@@ -3246,7 +3286,8 @@ def _recover_interrupted_sessions_on_startup():
                 meta={"kind": "restart_recovery"},
             )
             STORE.update_conversation(main["id"], unread=True)
-        LOG.warning("Recovered %d interrupted running sessions after restart: %s", len(names), names)
+        if names:
+            LOG.warning("Recovered %d interrupted running sessions after restart: %s", len(names), names)
     except Exception:
         LOG.exception("Failed recovering interrupted sessions on startup")
 

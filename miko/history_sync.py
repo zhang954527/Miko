@@ -726,17 +726,22 @@ def _has_active_agy_background_task(transcript_path, max_age_sec=900.0):
     return bool(open_tasks)
 
 
-def is_native_session_running(cli_type, external_session_id, parsed_msgs=None):
-    """Check whether an external native CLI session is actively running right now.
-    Cross-checks native DB status against transcript tail & mtime so killed/canceled
-    sessions with stale CASCADE_RUN_STATUS_RUNNING rows never spin forever as 'Working',
-    while preserving live status for agy sessions waiting on an active background task wakeup.
+def get_native_session_state(cli_type, external_session_id, parsed_msgs=None):
+    """Return authoritative native CLI session state: 'running' | 'waiting' | 'done'.
+
+    For Antigravity (`agy` / `agy-ark`), reads `status`, `not_fully_idle`, `killed`,
+    and `has_waiting_steps` directly from `conversation_summaries.db`:
+      - 'running': actively executing a foreground turn (`CASCADE_RUN_STATUS_RUNNING`).
+      - 'waiting': foreground turn finished, waiting on an active background task /
+                   timer / subagent for reactive wakeup (`CASCADE_RUN_STATUS_IDLE`
+                   with `not_fully_idle = 1`, or `has_waiting_steps = 1`).
+      - 'done':    truly idle or killed (`killed = 1` or `not_fully_idle = 0`).
     """
     if not external_session_id:
-        return False
+        return "done"
     cfg = CLI_HISTORY_PATHS.get(cli_type)
     if not cfg:
-        return False
+        return "done"
 
     p = _resolve_native_transcript_file(cli_type, external_session_id)
     age = None
@@ -749,40 +754,79 @@ def is_native_session_running(cli_type, external_session_id, parsed_msgs=None):
         if cfg["kind"] == "agy":
             last_step_status = _read_agy_last_step_status(p)
 
-    # Terminal canceled/failed step in transcript overrides any stale DB RUNNING flag
-    if last_step_status in ("CANCELED", "CANCELLED", "ERROR", "FAILED", "ABORTED"):
-        return False
+    # Terminal canceled/aborted step in transcript overrides any stale DB RUNNING flag
+    if last_step_status in ("CANCELED", "CANCELLED", "ABORTED"):
+        return "done"
 
-    # 1. Authoritative RUNNING status in Antigravity conversation_summaries.db
-    #    (guarded against stale/zombie rows whose transcript has been silent > 3 min)
+    # 1. Authoritative Antigravity conversation_summaries.db state
     if cfg["kind"] == "agy" and cfg["db"].is_file():
         try:
             conn = sqlite3.connect(f"file:{cfg['db']}?mode=ro", uri=True)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_summaries)").fetchall()}
+            has_idle_col = "not_fully_idle" in cols
+            has_killed_col = "killed" in cols
+            has_wait_col = "has_waiting_steps" in cols
+            sel_cols = ["status"]
+            if has_idle_col:
+                sel_cols.append("not_fully_idle")
+            if has_killed_col:
+                sel_cols.append("killed")
+            if has_wait_col:
+                sel_cols.append("has_waiting_steps")
             row = conn.execute(
-                "SELECT status FROM conversation_summaries WHERE conversation_id = ?",
+                f"SELECT {', '.join(sel_cols)} FROM conversation_summaries WHERE conversation_id = ?",
                 (external_session_id,),
             ).fetchone()
             conn.close()
-            if row and "RUNNING" in str(row[0] or "").upper():
-                if age is None or age <= 180.0:
-                    return True
+            if row is not None:
+                idx = 0
+                raw_status = str(row[idx] or "").upper()
+                idx += 1
+                not_fully_idle = bool(row[idx]) if has_idle_col else None
+                if has_idle_col:
+                    idx += 1
+                killed = bool(row[idx]) if has_killed_col else False
+                if has_killed_col:
+                    idx += 1
+                has_waiting_steps = bool(row[idx]) if has_wait_col else False
+
+                if killed:
+                    return "done"
+                if "RUNNING" in raw_status:
+                    # Guard against dead/zombie rows whose transcript hasn't moved for >15m
+                    if age is None or age <= 900.0:
+                        return "running"
+                    if not_fully_idle:
+                        return "waiting"
+                    return "done"
+                if has_idle_col:
+                    if not_fully_idle or has_waiting_steps:
+                        return "waiting"
+                    return "done"
+                if has_waiting_steps:
+                    return "waiting"
         except Exception:
             pass
 
-    # 1.5 Active background task waiting for reactive wakeup in agy transcript
+    # 1.5 Fallback for older agy DBs without `not_fully_idle` column
     if cfg["kind"] == "agy" and p and _has_active_agy_background_task(p):
-        return True
+        return "waiting"
 
-    # 2. Heuristic for active turn: transcript updated within last 15s and last message has no final assistant text yet
+    # 2. Heuristic for active non-agy CLI turn (e.g. Codex): transcript updated within last 15s and last message incomplete
     if p and age is not None and age <= 15.0 and parsed_msgs:
         last = parsed_msgs[-1]
         if last.get("role") == "user":
-            return True
+            return "running"
         blocks = last.get("blocks") or []
         non_meta = [b for b in blocks if b.get("type") != "meta"]
         if non_meta and non_meta[-1].get("type") in ("thought", "tool", "steps"):
-            return True
-    return False
+            return "running"
+    return "done"
+
+
+def is_native_session_running(cli_type, external_session_id, parsed_msgs=None):
+    """Return True only when the external native CLI session is actively executing a foreground turn."""
+    return get_native_session_state(cli_type, external_session_id, parsed_msgs=parsed_msgs) == "running"
 
 
 def load_native_messages(cli_type, external_session_id):

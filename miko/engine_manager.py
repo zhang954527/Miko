@@ -30,7 +30,7 @@ from miko.cli_registry import (
     update_acp_catalog_from_config_options,
 )
 from miko.config import find_binary, get_home_dir, get_tmp_dir
-from miko.history_sync import clean_user_message_text, is_native_session_running
+from miko.history_sync import clean_user_message_text, get_native_session_state, is_native_session_running
 
 LOG = logging.getLogger("personal-agent.engines")
 
@@ -122,6 +122,8 @@ class AcpEngineClient:
         self._state_lock = threading.RLock()
         self._rpc_id = 0
         self._pending_rpc = {}
+        self._last_activity_by_sid = {}
+        self._last_any_activity = 0.0
         self._initialized = False
 
     def _build_env(self):
@@ -256,7 +258,13 @@ class AcpEngineClient:
             self._proc.stdin.write(data)
             self._proc.stdin.flush()
 
-    def call_rpc(self, method, params, timeout=60, skip_ensure=False):
+    def _touch_activity(self, sid=None):
+        now = time.monotonic()
+        self._last_any_activity = now
+        if sid:
+            self._last_activity_by_sid[sid] = now
+
+    def call_rpc(self, method, params, timeout=60, skip_ensure=False, idle_timeout=None, sid=None):
         if not skip_ensure:
             self.ensure_proc()
         with self._state_lock:
@@ -265,12 +273,47 @@ class AcpEngineClient:
             ev = threading.Event()
             box = {}
             self._pending_rpc[rid] = (ev, box)
+        start = time.monotonic()
+        if sid:
+            self._last_activity_by_sid[sid] = start
         self.send_raw({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-        if not ev.wait(timeout=timeout):
-            with self._state_lock:
-                self._pending_rpc.pop(rid, None)
-            return {"error": {"code": -32001, "message": f"RPC timeout: {method}"}}
-        return box.get("resp", {"error": {"code": -32000, "message": "Empty RPC response"}})
+
+        if idle_timeout is None:
+            if not ev.wait(timeout=timeout):
+                with self._state_lock:
+                    self._pending_rpc.pop(rid, None)
+                return {"error": {"code": -32001, "message": f"RPC timeout: {method}"}}
+            return box.get("resp", {"error": {"code": -32000, "message": "Empty RPC response"}})
+
+        # Activity-aware wait for long-running turns (e.g. session/prompt):
+        # never cuts off an actively streaming turn at a fixed 15-minute wall clock.
+        hard_deadline = start + max(float(timeout or 0), float(idle_timeout))
+        while True:
+            if ev.wait(timeout=5.0):
+                return box.get("resp", {"error": {"code": -32000, "message": "Empty RPC response"}})
+            now = time.monotonic()
+            proc = self._proc
+            if not proc or proc.poll() is not None:
+                with self._state_lock:
+                    self._pending_rpc.pop(rid, None)
+                return {"error": {"code": -32000, "message": f"{self.cli_type} ACP process exited"}}
+            if now >= hard_deadline:
+                with self._state_lock:
+                    self._pending_rpc.pop(rid, None)
+                return {"error": {"code": -32001, "message": f"RPC timeout: {method}"}}
+            last_act = self._last_activity_by_sid.get(sid, start) if sid else max(start, self._last_any_activity)
+            if (now - last_act) >= float(idle_timeout):
+                # Double-check native session state before timing out (e.g. long silent render/command)
+                if sid:
+                    try:
+                        if get_native_session_state(self.cli_type, sid) == "running":
+                            self._last_activity_by_sid[sid] = now - float(idle_timeout) + 60.0
+                            continue
+                    except Exception:
+                        pass
+                with self._state_lock:
+                    self._pending_rpc.pop(rid, None)
+                return {"error": {"code": -32001, "message": f"RPC idle timeout: {method}"}}
 
     def _dispatch(self, msg):
         if "method" not in msg and "id" in msg:
@@ -285,6 +328,8 @@ class AcpEngineClient:
 
         if "method" in msg and "id" in msg:
             if msg["method"] == "session/request_permission":
+                params = msg.get("params") or {}
+                self._touch_activity(params.get("sessionId"))
                 self.on_permission(self, msg)
             else:
                 self.send_raw(
@@ -298,7 +343,9 @@ class AcpEngineClient:
 
         if msg.get("method") == "session/update":
             params = msg.get("params") or {}
-            self.on_update(self.cli_type, params.get("sessionId"), params.get("update") or {})
+            sid = params.get("sessionId")
+            self._touch_activity(sid)
+            self.on_update(self.cli_type, sid, params.get("update") or {})
 
     def attach_worker_hub(self, worker_hub):
         self._worker_hub = worker_hub
@@ -1729,7 +1776,13 @@ class EngineManager:
             prompt_blocks.append(
                 {"type": "image", "data": img.get("data", ""), "mimeType": img.get("mimeType", "image/png")}
             )
-        res = client.call_rpc("session/prompt", {"sessionId": sid, "prompt": prompt_blocks}, timeout=900)
+        res = client.call_rpc(
+            "session/prompt",
+            {"sessionId": sid, "prompt": prompt_blocks},
+            timeout=28800,
+            idle_timeout=1800,
+            sid=sid,
+        )
         if "error" in res:
             raise RuntimeError(str(res["error"].get("message") or res["error"]))
 
@@ -2167,6 +2220,20 @@ class EngineManager:
         if not conv_before:
             return
         status = "error" if err_msg else ("idle" if conv_before["is_main"] else "done")
+        if (
+            not err_msg
+            and not conv_before["is_main"]
+            and cancel_reason != "user"
+            and next_item is None
+            and conv_before.get("external_session_id")
+            and conv_before.get("cli_type") in ("agy", "agy-ark")
+        ):
+            try:
+                native_state = get_native_session_state(conv_before["cli_type"], conv_before["external_session_id"])
+                if native_state in ("waiting", "running"):
+                    status = native_state
+            except Exception:
+                pass
         updated_conv = self.store.update_conversation(
             conv_id,
             status=status,

@@ -1463,13 +1463,21 @@
     return status === 'running' || status === 'queued' || status === 'needs_approval';
   }
 
+  function isWaitingStatus(status) {
+    return status === 'waiting';
+  }
+
+  function isTopActiveStatus(status) {
+    return isRunningStatus(status) || isWaitingStatus(status);
+  }
+
   function isManuallyArchived(c) {
     return Boolean(c && !c.is_main && c.archived);
   }
 
   function isStaleInactive(c) {
     if (!c || c.is_main || c.archived) return false;
-    if (c.pinned || isRunningStatus(c.status)) return false;
+    if (c.pinned || isTopActiveStatus(c.status)) return false;
     const ts = Number(c.updated_at || c.created_at || 0);
     if (!ts) return false;
     return (Date.now() / 1000 - ts) >= INACTIVE_SECONDS;
@@ -1685,6 +1693,8 @@
     let indHtml = `${pinInd}<span class="conv-time">${formatRelTime(c.updated_at)}</span>`;
     if (c.status === 'running' || c.status === 'queued') {
       indHtml = '<span class="agy-dots-running" title="运行中（自动置顶）"><i></i><i></i><i></i><i></i></span>';
+    } else if (c.status === 'waiting') {
+      indHtml = '<span class="agy-waiting-pill" title="等待后台任务 / 定时唤醒，完成后将自动继续"><i class="agy-waiting-dot"></i><span>待唤醒</span></span>';
     } else if (c.status === 'needs_approval') {
       indHtml = '<span class="status-dot needs_approval" title="等待审批"></span>';
     } else if (c.status === 'error') {
@@ -2061,8 +2071,15 @@
           : _tf('sidebar.active_count', { n: workers.length }, `近 3 天活跃 · ${workers.length} 个`);
       }
 
-      // 1. Running sessions ALWAYS pinned at very top!
-      const runningList = workers.filter((c) => isRunningStatus(c.status));
+      // 1. Running & Waiting-for-wakeup sessions ALWAYS pinned at very top!
+      const runningList = workers
+        .filter((c) => isTopActiveStatus(c.status))
+        .sort((a, b) => {
+          const wa = isWaitingStatus(a.status) ? 1 : 0;
+          const wb = isWaitingStatus(b.status) ? 1 : 0;
+          if (wa !== wb) return wa - wb;
+          return Number(b.updated_at || 0) - Number(a.updated_at || 0);
+        });
       runSec.classList.toggle('hidden', runningList.length === 0);
       $('running-count-badge').textContent = String(runningList.length);
       const runWrap = $('running-list');
@@ -2071,14 +2088,14 @@
       if (runningList.length > 20) {
         const more = document.createElement('button');
         more.className = 'show-more-btn';
-        more.textContent = `在并发矩阵查看全部 ${runningList.length} 个运行中 Session ↗`;
+        more.textContent = `在并发矩阵查看全部 ${runningList.length} 个活跃 Session ↗`;
         more.onclick = () => openPanel('fleet');
         runWrap.appendChild(more);
       }
 
-      // 2. User-pinned sessions ALWAYS pinned right below running (draggable reorderable)!
+      // 2. User-pinned sessions ALWAYS pinned right below running/waiting (draggable reorderable)!
       const pinnedList = workers
-        .filter((c) => !isRunningStatus(c.status) && c.pinned)
+        .filter((c) => !isTopActiveStatus(c.status) && c.pinned)
         .sort((a, b) => (Number(a.pin_order || 0) - Number(b.pin_order || 0)) || (Number(b.updated_at || 0) - Number(a.updated_at || 0)));
       if (pinSec) {
         pinSec.classList.toggle('hidden', pinnedList.length === 0);
@@ -2089,7 +2106,7 @@
       }
 
       // 3. Group remaining active workers by Time / Purpose / Project / Folder / Status
-      const nonRunning = workers.filter((c) => !isRunningStatus(c.status) && !c.pinned);
+      const nonRunning = workers.filter((c) => !isTopActiveStatus(c.status) && !c.pinned);
       const groups = new Map();
       const folderMetaByKey = new Map();
       const projectMetaByKey = new Map();
@@ -3473,8 +3490,11 @@
     return groupEl;
   }
 
-  function renderStepsCard(steps) {
+  function renderStepsCard(steps, opts = {}) {
     const list = Array.isArray(steps) ? steps : [];
+    const isLive = Boolean(opts.isLive);
+    const isWaiting = Boolean(opts.isWaiting);
+    const hasError = Boolean(opts.hasError);
     const card = document.createElement('div');
     card.className = 'steps-card';
     const listEl = document.createElement('div');
@@ -3482,10 +3502,21 @@
     list.forEach((s) => {
       const st = s.status || 'pending';
       const row = document.createElement('div');
-      row.className = `step-row ${st}`;
+      let effectiveSt = st;
       let iconHtml = '';
       if (st === 'in_progress') {
-        iconHtml = '<span class="step-dots-running" aria-label="进行中"><i></i><i></i><i></i><i></i></span>';
+        if (isLive) {
+          iconHtml = '<span class="step-dots-running" aria-label="进行中"><i></i><i></i><i></i><i></i></span>';
+        } else if (isWaiting) {
+          effectiveSt = 'waiting';
+          iconHtml = '<span class="step-icon waiting" title="等待后台任务唤醒"></span>';
+        } else if (hasError) {
+          effectiveSt = 'failed';
+          iconHtml = '<span class="step-icon failed" title="执行中断">✕</span>';
+        } else {
+          effectiveSt = 'paused';
+          iconHtml = '<span class="step-icon paused" title="本轮已结束"></span>';
+        }
       } else if (st === 'done') {
         iconHtml = '<span class="step-icon done"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
       } else if (st === 'failed') {
@@ -3495,6 +3526,7 @@
       } else {
         iconHtml = '<span class="step-icon pending"></span>';
       }
+      row.className = `step-row ${effectiveSt}`;
       row.innerHTML = `${iconHtml}<span class="step-title">${escHtml(s.title || '')}</span>`;
       listEl.appendChild(row);
     });
@@ -4206,7 +4238,20 @@
 
       const latestStepsBlock = [...blocks].reverse().find((b) => b.type === 'steps' && Array.isArray(b.steps) && b.steps.length);
       if (latestStepsBlock) {
-        card.appendChild(renderStepsCard(latestStepsBlock.steps));
+        const curConv = !isSide ? getActiveConv() : null;
+        const stepHasError = blocks.some((b) => b.type === 'error');
+        const stepIsLive = Boolean(
+          m.streaming
+          || (isLatestMsg && !stepHasError && !isSide && curConv && curConv.status === 'running')
+        );
+        const stepIsWaiting = Boolean(
+          !stepIsLive && !stepHasError && isLatestMsg && !isSide && curConv && curConv.status === 'waiting'
+        );
+        card.appendChild(renderStepsCard(latestStepsBlock.steps, {
+          isLive: stepIsLive,
+          isWaiting: stepIsWaiting,
+          hasError: stepHasError,
+        }));
       }
 
       const bodyBlocks = blocks.filter((b) => b.type !== 'steps');
@@ -5221,6 +5266,18 @@
       updateLiveDotStreamBubble(state.dotStreamingText, { first: false, nextFrontdeskBusy: false });
     }
     if (isMainDot) renderDotWorkingStack(container);
+    if (!isMainDot && !state.streamingBlocks && conv && conv.status === 'waiting') {
+      const wb = document.createElement('div');
+      wb.className = 'agy-waiting-banner';
+      wb.innerHTML = `
+        <span class="agy-waiting-dot"></span>
+        <div class="agy-waiting-banner-body">
+          <div class="agy-waiting-banner-title">等待后台任务 / 定时唤醒中</div>
+          <div class="agy-waiting-banner-sub">当前轮次已暂停等待后台任务完成，完成后将自动唤醒继续执行；你也可以随时直接发消息</div>
+        </div>
+      `;
+      container.appendChild(wb);
+    }
     renderLoadEarlierBar(container);
 
     if (stream) {
