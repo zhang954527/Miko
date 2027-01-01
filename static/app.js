@@ -835,17 +835,78 @@
     }
   }
 
+  // ----- Lightweight Batched Client Action & Error Telemetry -----
+  const _clientLogQueue = [];
+  let _clientLogTimer = null;
+
+  function flushClientLogs(useBeacon = false) {
+    if (_clientLogTimer) {
+      clearTimeout(_clientLogTimer);
+      _clientLogTimer = null;
+    }
+    if (!_clientLogQueue.length) return;
+    const batch = _clientLogQueue.splice(0, 40);
+    const payload = JSON.stringify({ events: batch });
+    if (useBeacon && navigator.sendBeacon) {
+      try {
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon('/api/client-logs', blob);
+        return;
+      } catch {}
+    }
+    fetch('/api/client-logs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function logClientEvent(event, detail = {}, level = 'info') {
+    try {
+      const convId = (detail && detail.conv_id) || (state.activeConvId && state.activeConvId !== DRAFT_CONV_ID ? state.activeConvId : '');
+      _clientLogQueue.push({
+        event: String(event || 'ui.event'),
+        level: String(level || 'info'),
+        conv_id: convId,
+        detail: { ...detail, client_ts: Date.now() },
+      });
+      if (_clientLogQueue.length > 80) _clientLogQueue.splice(0, _clientLogQueue.length - 80);
+      if (level === 'error' || _clientLogQueue.length >= 20) {
+        flushClientLogs(false);
+      } else if (!_clientLogTimer) {
+        _clientLogTimer = setTimeout(() => flushClientLogs(false), 3500);
+      }
+    } catch {}
+  }
+
   async function api(url, opts = {}) {
-    const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-      ...opts,
-    });
+    const t0 = performance.now();
+    const method = (opts.method || 'GET').toUpperCase();
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        ...opts,
+      });
+    } catch (netErr) {
+      if (!String(url).startsWith('/api/client-logs')) {
+        logClientEvent('ui.api_network_error', { method, url: String(url).split('?')[0], error: netErr?.message || 'NetworkError', ms: Math.round(performance.now() - t0) }, 'error');
+      }
+      throw netErr;
+    }
     if (res.status === 401) {
       window.location.replace('/login');
       throw new Error('Unauthorized');
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const errMsg = data.error || `HTTP ${res.status}`;
+      if (!String(url).startsWith('/api/client-logs')) {
+        logClientEvent('ui.api_error', { method, url: String(url).split('?')[0], status: res.status, error: errMsg, ms: Math.round(performance.now() - t0) }, res.status >= 500 ? 'error' : 'warn');
+      }
+      throw new Error(errMsg);
+    }
     return data;
   }
 
@@ -11068,6 +11129,12 @@
     state.loadingEarlier = false;
 
     const knownConv = state.conversations.find((c) => c.id === convId);
+    logClientEvent('ui.select_conv', {
+      conv_id: convId,
+      status: knownConv?.status || '',
+      cli_type: knownConv?.cli_type || '',
+      had_cache: Boolean(state.convMsgCache.has(convId)),
+    });
     const knownRunning = Boolean(knownConv && !knownConv.is_main && isRunningStatus(knownConv.status));
     if (state.activePanel === 'files') {
       loadFilesTree();
@@ -12849,6 +12916,7 @@
     ws.onopen = () => {
       if (state.ws !== ws) return;
       wsLive.lastRxAt = Date.now();
+      logClientEvent('ui.ws_open', { reconnect: Boolean(wsLive.connectedOnce) });
       if (state.activeConvId && state.activeConvId !== DRAFT_CONV_ID) {
         sendWatchConv(state.activeConvId);
       }
@@ -12872,10 +12940,12 @@
       handleWsEvent(msg);
     };
     ws.onerror = () => {
+      logClientEvent('ui.ws_error', {}, 'warn');
       try { ws.close(); } catch {}
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (state.ws !== ws) return;
+      logClientEvent('ui.ws_close', { code: ev?.code || 0, reason: ev?.reason || '' }, 'warn');
       clearWsTimers();
       wsLive.reconnectTimer = setTimeout(connectWs, 1600);
     };
@@ -15319,9 +15389,40 @@
     setTimeout(scheduleSyncMobileVp, 220);
   });
 
+  // Global browser error & UI click breadcrumb capture -> persisted in `<state_dir>/logs/events.jsonl`
+  window.addEventListener('error', (ev) => {
+    logClientEvent('ui.js_error', {
+      message: ev?.message || 'Script error',
+      file: (ev?.filename || '').split('/').pop() || '',
+      line: ev?.lineno || 0,
+      col: ev?.colno || 0,
+      stack: String(ev?.error?.stack || '').slice(0, 320),
+    }, 'error');
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const r = ev?.reason;
+    logClientEvent('ui.unhandled_rejection', {
+      message: (r && (r.message || String(r))) || 'Unhandled promise rejection',
+      stack: String(r?.stack || '').slice(0, 320),
+    }, 'error');
+  });
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target?.closest?.('button, [role="button"], .editor-tab, .group-tab, .pv-tab');
+    if (!btn) return;
+    const id = btn.id || '';
+    const act = btn.dataset?.panel || btn.dataset?.mode || btn.dataset?.act || btn.dataset?.fileAct || btn.dataset?.dirAct || '';
+    if (!id && !act) return;
+    const label = (btn.title || btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+    logClientEvent('ui.click', { id, act, label });
+  }, { capture: true, passive: true });
+  window.addEventListener('pagehide', () => flushClientLogs(true));
+
   // Self-heal WebSocket (catches iPhone Duo / iOS zombie sockets), catch up missed events & restore viewport
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && wsLive.connectedOnce) {
+    if (document.visibilityState === 'hidden') {
+      flushClientLogs(true);
+    } else if (document.visibilityState === 'visible' && wsLive.connectedOnce) {
+      logClientEvent('ui.page_visible', { ws_state: state.ws ? state.ws.readyState : -1 });
       probeWsAndResync();
       setTimeout(resetRootScrollIfIdle, 150);
     }

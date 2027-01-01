@@ -48,6 +48,7 @@ from miko.config import (
     get_tmp_dir,
     set_cli_override,
 )
+from miko.diagnostics import get_logs_dir, init_logging, record_event, tail_events
 from miko.dot_frontdesk import DotFrontdesk
 from miko.engine_manager import EngineManager
 from miko.feishu_bridge import FeishuBridge
@@ -57,6 +58,7 @@ from miko.history_sync import (
     get_native_transcript_sig,
     is_native_session_running,
     load_native_messages,
+    mark_stale_waiting_session,
     sync_native_histories_to_store,
     sync_native_projects_and_backfill,
 )
@@ -69,6 +71,7 @@ from miko.store import MAIN_CONV_ID, Store
 from miko.worker_hub import WorkerHub
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+init_logging()
 LOG = logging.getLogger("personal-agent")
 
 APP_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -208,9 +211,30 @@ def _sync_conv_if_native_changed(conv, force=False):
             upd["updated_at"] = last_ts
         if upd:
             STORE.update_conversation(conv_id, **upd)
+            if "status" in upd:
+                record_event(
+                    "sync.status_change",
+                    source="sync",
+                    conv_id=conv_id,
+                    sid=ext_id,
+                    cli_type=cli_type,
+                    prev_status=db_status,
+                    status=upd["status"],
+                    reason="transcript_sync",
+                )
     elif status_needs_sync:
         if (ext_active and db_status != ext_state) or ((not ext_active) and db_active):
             STORE.update_conversation(conv_id, status=ext_state)
+            record_event(
+                "sync.status_change",
+                source="sync",
+                conv_id=conv_id,
+                sid=ext_id,
+                cli_type=cli_type,
+                prev_status=db_status,
+                status=ext_state,
+                reason="state_poll",
+            )
 
     with _NATIVE_SYNC_LOCK:
         _NATIVE_SYNC_STATE[conv_id] = {"sig": sig, "state": ext_state, "running": ext_state == "running"}
@@ -516,6 +540,18 @@ def _is_https(request):
 
 class BaseJsonHandler(tornado.web.RequestHandler):
     def send_json(self, obj, status=200):
+        if status >= 400 and not (status == 401 and self.request.path == "/api/state"):
+            err_detail = obj.get("error") if isinstance(obj, dict) else ""
+            record_event(
+                "api.error",
+                level="error" if status >= 500 else "warn",
+                source="backend",
+                method=self.request.method,
+                path=self.request.path,
+                status=status,
+                error=str(err_detail or ""),
+                ip=_client_ip(self.request),
+            )
         self.set_status(status)
         self.set_header("Content-Type", "application/json; charset=utf-8")
         self.set_header("Cache-Control", "no-store")
@@ -3149,6 +3185,66 @@ class ProjectTermSocket(TermSocket):
         super().open(*args, **kwargs)
 
 
+class ClientLogsHandler(JsonHandler):
+    """Receive batched browser UI interaction breadcrumbs and JS/WS/API errors for diagnostics."""
+
+    def post(self):
+        try:
+            body = self.read_json()
+            events = body.get("events") if isinstance(body, dict) else None
+            if not isinstance(events, list):
+                return self.send_json({"error": "events array required"}, status=400)
+            ip = _client_ip(self.request)
+            ua = (self.request.headers.get("User-Agent") or "")[:160]
+            accepted = 0
+            for item in events[:50]:
+                if not isinstance(item, dict):
+                    continue
+                ev_name = str(item.get("event") or "ui.event")[:80]
+                lvl = str(item.get("level") or "info").lower()
+                conv_id = str(item.get("conv_id") or "")[:64]
+                detail = item.get("detail") if isinstance(item.get("detail"), dict) else {}
+                detail = {**detail, "ip": ip}
+                if lvl in ("warn", "error") and ua:
+                    detail["ua"] = ua
+                record_event(ev_name, level=lvl, source="client", conv_id=conv_id, **detail)
+                accepted += 1
+            self.send_json({"ok": True, "accepted": accepted})
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, status=400)
+
+
+class DiagnosticsLogsHandler(JsonHandler):
+    """Query recent structured diagnostic events (`events.jsonl`) and log file paths."""
+
+    def get(self):
+        limit = int(self.get_query_argument("limit", "200") or 200)
+        level = self.get_query_argument("level", "")
+        source = self.get_query_argument("source", "")
+        conv_id = self.get_query_argument("conv_id", "")
+        event_prefix = self.get_query_argument("event", "")
+        q = self.get_query_argument("q", "")
+        items = tail_events(
+            limit=limit,
+            level=level,
+            source=source,
+            conv_id=conv_id,
+            event_prefix=event_prefix,
+            q=q,
+        )
+        log_dir = get_logs_dir()
+        self.send_json(
+            {
+                "ok": True,
+                "logDir": str(log_dir),
+                "appLog": str(log_dir / "miko.log"),
+                "eventsLog": str(log_dir / "events.jsonl"),
+                "count": len(items),
+                "events": items,
+            }
+        )
+
+
 def make_app():
     shell_bin = os.environ.get("SHELL") or "/bin/bash"
     term_manager = ProjectTermManager(
@@ -3164,6 +3260,8 @@ def make_app():
             (r"/api/auth/login", AuthLoginHandler),
             (r"/api/auth/logout", AuthLogoutHandler),
             (r"/api/state", StateHandler),
+            (r"/api/client-logs", ClientLogsHandler),
+            (r"/api/logs", DiagnosticsLogsHandler),
             (r"/api/cli-logos", CliLogosHandler),
             (r"/api/cli-logos/upload", CliLogoUploadHandler),
             (r"/api/cli-logos/file/([^/]+)", CliLogoFileHandler),
@@ -3257,53 +3355,102 @@ def make_app():
 
 
 def _recover_interrupted_sessions_on_startup():
-    """Report any conversations that were genuinely interrupted when the previous process exited.
-    Sessions still actively running or waiting in an external native daemon (e.g. agy) are
-    restored immediately to their real state instead of being left as a false red error dot.
+    """Report conversations interrupted when the previous Miko process exited.
+
+    IMPORTANT: Because Miko owns its child `agy acp --process-per-session` process, restarting
+    Miko kills all Miko-owned ACP workers and their in-flight background commands / timers,
+    while `agy`'s SQLite DB leaves a stale `not_fully_idle = 1` row on disk.
+    We guard those stale pre-restart rows via `mark_stale_waiting_session` so Miko NEVER shows
+    a dead background timer as fake `待唤醒` (waiting), and only restores sessions whose
+    transcript is genuinely being written right now by an independent external process.
     """
     try:
         interrupted = getattr(STORE, "interrupted_on_boot", None) or []
         if not interrupted:
             return
-        names = []
+        running_names = []
+        waiting_names = []
         restored = []
+        now = time.time()
         for c in interrupted:
             cid = c["id"]
+            prev_status = c.get("status") or "running"
             cli_type = c.get("cli_type") or ""
             ext_id = c.get("external_session_id") or ""
+            title = c.get("title") or cid[:8]
             if ext_id and not is_remote_cli_type(cli_type):
-                try:
-                    native_state = get_native_session_state(cli_type, ext_id)
-                except Exception:
-                    native_state = "done"
-                if native_state in ("running", "waiting"):
-                    STORE.update_conversation(cid, status=native_state)
-                    restored.append((c.get("title") or cid[:8], native_state))
-                    continue
-            names.append(c.get("title") or cid[:8])
+                # Only trust an external daemon as still alive if its transcript file was actively
+                # written in the last 5 seconds (independent of Miko's now-dead ACP worker).
+                sig = get_native_transcript_sig(cli_type, ext_id)
+                mtime_age = (now - float(sig[1])) if sig and len(sig) >= 2 else 9999.0
+                if mtime_age <= 5.0:
+                    try:
+                        native_state = get_native_session_state(cli_type, ext_id)
+                    except Exception:
+                        native_state = "done"
+                    if native_state in ("running", "waiting"):
+                        STORE.update_conversation(cid, status=native_state)
+                        restored.append((title, native_state))
+                        record_event(
+                            "boot.session_restored",
+                            source="backend",
+                            conv_id=cid,
+                            sid=ext_id,
+                            cli_type=cli_type,
+                            prev_status=prev_status,
+                            status=native_state,
+                            mtime_age=round(mtime_age, 2),
+                        )
+                        continue
+                # Guard stale `not_fully_idle = 1` in agy DB so dead timers never masquerade as `waiting`
+                if cli_type in ("agy", "agy-ark"):
+                    mark_stale_waiting_session(cli_type, ext_id)
+
+            record_event(
+                "boot.session_interrupted",
+                level="warn",
+                source="backend",
+                conv_id=cid,
+                sid=ext_id,
+                cli_type=cli_type,
+                prev_status=prev_status,
+                title=title,
+            )
+            if prev_status == "waiting":
+                waiting_names.append(title)
+            else:
+                running_names.append(title)
             todo = STORE.get_todo_by_conv(cid)
             if todo and todo.get("status") == "in_progress":
                 STORE.update_todo(todo["id"], status="todo", summary="服务重启导致中途中断，可发「继续」恢复")
+
         if restored:
-            LOG.info("Restored %d live native sessions across restart: %s", len(restored), restored)
+            LOG.info("Restored %d externally active sessions across restart: %s", len(restored), restored)
         main = STORE.get_main_conversation()
-        if main and names:
-            bullet_lines = "\n".join(f"- **{n}**" for n in names[:8])
+        if main and (running_names or waiting_names):
+            parts = []
+            if running_names:
+                parts.append("以下正在运行中的任务被服务重启中断：\n" + "\n".join(f"- **{n}**" for n in running_names[:8]))
+            if waiting_names:
+                parts.append(
+                    "以下处于「等待后台任务/定时器唤醒」的会话，其本地唤醒定时器已随重启中止（远端独立渲染进程通常不受影响）：\n"
+                    + "\n".join(f"- **{n}**" for n in waiting_names[:8])
+                )
+            parts.append("进入对应会话回复「继续」，或告诉我，我可以马上接着帮你重新接续监控与执行。")
             STORE.add_message(
                 main["id"],
                 "assistant",
-                [
-                    {
-                        "type": "text",
-                        "text": f"刚才后端服务重启，以下正在运行中的任务被中断未能跑完：\n{bullet_lines}\n\n进入对应会话回复「继续」，或告诉我，我可以马上接着帮你跑完。",
-                    }
-                ],
+                [{"type": "text", "text": "刚才后端服务重启：\n\n" + "\n\n".join(parts)}],
                 source="system",
                 meta={"kind": "restart_recovery"},
             )
             STORE.update_conversation(main["id"], unread=True)
-        if names:
-            LOG.warning("Recovered %d interrupted running sessions after restart: %s", len(names), names)
+        if running_names or waiting_names:
+            LOG.warning(
+                "Recovered interrupted sessions after restart: running=%s waiting=%s",
+                running_names,
+                waiting_names,
+            )
     except Exception:
         LOG.exception("Failed recovering interrupted sessions on startup")
 

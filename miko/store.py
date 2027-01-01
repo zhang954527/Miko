@@ -331,13 +331,13 @@ class Store:
                 self._conn.execute("ALTER TABLE conversations ADD COLUMN trigger_meta_json TEXT NOT NULL DEFAULT '{}'")
             if "project_name" not in conv_cols:
                 self._conn.execute("ALTER TABLE conversations ADD COLUMN project_name TEXT NOT NULL DEFAULT ''")
-            # Record & reset stale running statuses on server restart so interrupted tasks can be reported cleanly
+            # Record & reset stale running/waiting statuses on server restart so interrupted tasks can be reported cleanly
             interrupted_rows = self._conn.execute(
-                "SELECT id, title, is_bg_job, cli_type, external_session_id FROM conversations WHERE is_main = 0 AND is_side_chat = 0 AND status IN ('running', 'queued', 'needs_approval')"
+                "SELECT id, title, is_bg_job, status, cli_type, external_session_id FROM conversations WHERE is_main = 0 AND is_side_chat = 0 AND status IN ('running', 'waiting', 'queued', 'needs_approval')"
             ).fetchall()
             self.interrupted_on_boot = [dict(r) for r in interrupted_rows]
             self._conn.execute(
-                "UPDATE conversations SET status = 'error' WHERE is_main = 0 AND is_side_chat = 0 AND status IN ('running', 'queued', 'needs_approval')"
+                "UPDATE conversations SET status = 'error' WHERE is_main = 0 AND is_side_chat = 0 AND status IN ('running', 'waiting', 'queued', 'needs_approval')"
             )
             self._conn.execute(
                 "UPDATE conversations SET status = 'idle' WHERE (is_main = 1 OR is_side_chat = 1) AND status IN ('running', 'queued', 'needs_approval')"

@@ -726,6 +726,39 @@ def _has_active_agy_background_task(transcript_path, max_age_sec=900.0):
     return bool(open_tasks)
 
 
+_STALE_WAITING_GUARD: dict[str, str] = {}
+
+
+def _read_agy_summary_mtime(cli_type, external_session_id) -> str:
+    cfg = CLI_HISTORY_PATHS.get(cli_type)
+    if not cfg or cfg["kind"] != "agy" or not cfg["db"].is_file() or not external_session_id:
+        return ""
+    try:
+        conn = sqlite3.connect(f"file:{cfg['db']}?mode=ro", uri=True)
+        row = conn.execute(
+            "SELECT last_modified_time FROM conversation_summaries WHERE conversation_id = ?",
+            (external_session_id,),
+        ).fetchone()
+        conn.close()
+        return str(row[0] or "") if row else ""
+    except Exception:
+        return ""
+
+
+def mark_stale_waiting_session(cli_type, external_session_id) -> str:
+    """Record an agy session whose Miko-owned ACP worker died across a Miko restart.
+
+    Because `agy`'s SQLite DB leaves `not_fully_idle = 1` on disk after SIGTERM/SIGKILL,
+    guarding its boot-time `last_modified_time` prevents Miko from showing a dead session
+    as fake `waiting` until the session is actually revived (and its `last_modified_time` advances).
+    """
+    if not external_session_id:
+        return ""
+    snap = _read_agy_summary_mtime(cli_type, external_session_id)
+    _STALE_WAITING_GUARD[external_session_id] = snap or "__boot__"
+    return snap
+
+
 def get_native_session_state(cli_type, external_session_id, parsed_msgs=None):
     """Return authoritative native CLI session state: 'running' | 'waiting' | 'done'.
 
@@ -766,6 +799,7 @@ def get_native_session_state(cli_type, external_session_id, parsed_msgs=None):
             has_idle_col = "not_fully_idle" in cols
             has_killed_col = "killed" in cols
             has_wait_col = "has_waiting_steps" in cols
+            has_mtime_col = "last_modified_time" in cols
             sel_cols = ["status"]
             if has_idle_col:
                 sel_cols.append("not_fully_idle")
@@ -773,6 +807,8 @@ def get_native_session_state(cli_type, external_session_id, parsed_msgs=None):
                 sel_cols.append("killed")
             if has_wait_col:
                 sel_cols.append("has_waiting_steps")
+            if has_mtime_col:
+                sel_cols.append("last_modified_time")
             row = conn.execute(
                 f"SELECT {', '.join(sel_cols)} FROM conversation_summaries WHERE conversation_id = ?",
                 (external_session_id,),
@@ -789,9 +825,23 @@ def get_native_session_state(cli_type, external_session_id, parsed_msgs=None):
                 if has_killed_col:
                     idx += 1
                 has_waiting_steps = bool(row[idx]) if has_wait_col else False
+                if has_wait_col:
+                    idx += 1
+                db_mtime = str(row[idx] or "") if has_mtime_col else ""
 
                 if killed:
+                    _STALE_WAITING_GUARD.pop(external_session_id, None)
                     return "done"
+
+                guarded_mtime = _STALE_WAITING_GUARD.get(external_session_id)
+                if guarded_mtime is not None:
+                    if db_mtime and db_mtime != guarded_mtime:
+                        # Session actually made new progress after restart -> guard lifted!
+                        _STALE_WAITING_GUARD.pop(external_session_id, None)
+                    elif "RUNNING" not in raw_status or (age is not None and age > 15.0):
+                        # Stale pre-restart not_fully_idle / RUNNING row whose ACP worker died
+                        return "done"
+
                 if "RUNNING" in raw_status:
                     # Guard against dead/zombie rows whose transcript hasn't moved for >15m
                     if age is None or age <= 900.0:
@@ -809,7 +859,7 @@ def get_native_session_state(cli_type, external_session_id, parsed_msgs=None):
             pass
 
     # 1.5 Fallback for older agy DBs without `not_fully_idle` column
-    if cfg["kind"] == "agy" and p and _has_active_agy_background_task(p):
+    if cfg["kind"] == "agy" and p and external_session_id not in _STALE_WAITING_GUARD and _has_active_agy_background_task(p):
         return "waiting"
 
     # 2. Heuristic for active non-agy CLI turn (e.g. Codex): transcript updated within last 15s and last message incomplete

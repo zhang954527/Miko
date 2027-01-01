@@ -30,6 +30,7 @@ from miko.cli_registry import (
     update_acp_catalog_from_config_options,
 )
 from miko.config import find_binary, get_home_dir, get_tmp_dir
+from miko.diagnostics import record_event
 from miko.history_sync import clean_user_message_text, get_native_session_state, is_native_session_running
 
 LOG = logging.getLogger("personal-agent.engines")
@@ -245,6 +246,13 @@ class AcpEngineClient:
                         ev.set()
                     self._pending_rpc.clear()
             if reset_needed and self.on_reset:
+                record_event(
+                    "acp.proc_exit",
+                    level="warn",
+                    source="acp",
+                    cli_type=self.cli_type,
+                    returncode=proc.poll(),
+                )
                 try:
                     self.on_reset(self.cli_type)
                 except Exception:
@@ -964,6 +972,14 @@ class EngineManager:
         self._active_turns[conv_id] = turn
         updated_conv = self.store.update_conversation(conv_id, status="running", unread=False)
         LOG.info("Auto-started unsolicited ACP wakeup turn for conv=%s (%s sid=%s)", conv_id, cli_type, (sid or "")[:8])
+        record_event(
+            "acp.wakeup_start",
+            source="acp",
+            conv_id=conv_id,
+            sid=sid or "",
+            cli_type=cli_type,
+            title=conv.get("title") or "",
+        )
         self.broadcast({"type": "conversation_updated", "conversation": updated_conv})
         self.broadcast({"type": "turn_start", "conv_id": conv_id, "turn_id": turn_id, "wakeup": True})
         if self.on_turn_start and updated_conv and not updated_conv.get("is_main") and not updated_conv.get("is_side_chat"):
@@ -1015,6 +1031,15 @@ class EngineManager:
                 if (time.time() - float(cur2.get("last_update_at") or 0.0)) < min_quiet:
                     continue
             LOG.info("Finalizing unsolicited ACP wakeup turn for conv=%s (blocks=%d, idle=%.1fs)", conv_id, len(blocks), idle_sec)
+            record_event(
+                "acp.wakeup_done",
+                source="acp",
+                conv_id=conv_id,
+                sid=sid or "",
+                cli_type=cli_type,
+                blocks=len(blocks),
+                idle_sec=round(idle_sec, 1),
+            )
             self._finalize_turn(conv_id, None)
             return
 
@@ -1776,6 +1801,16 @@ class EngineManager:
             prompt_blocks.append(
                 {"type": "image", "data": img.get("data", ""), "mimeType": img.get("mimeType", "image/png")}
             )
+        t0 = time.monotonic()
+        record_event(
+            "acp.prompt_start",
+            source="acp",
+            conv_id=conv.get("id") or "",
+            sid=sid or "",
+            cli_type=cli_type,
+            text_len=len(text or ""),
+            images=len(images or []),
+        )
         res = client.call_rpc(
             "session/prompt",
             {"sessionId": sid, "prompt": prompt_blocks},
@@ -1783,8 +1818,29 @@ class EngineManager:
             idle_timeout=1800,
             sid=sid,
         )
+        dt = round(time.monotonic() - t0, 2)
         if "error" in res:
-            raise RuntimeError(str(res["error"].get("message") or res["error"]))
+            err_text = str(res["error"].get("message") or res["error"])
+            record_event(
+                "acp.prompt_error",
+                level="error",
+                source="acp",
+                conv_id=conv.get("id") or "",
+                sid=sid or "",
+                cli_type=cli_type,
+                elapsed_sec=dt,
+                error=err_text,
+            )
+            raise RuntimeError(err_text)
+        record_event(
+            "acp.prompt_done",
+            source="acp",
+            conv_id=conv.get("id") or "",
+            sid=sid or "",
+            cli_type=cli_type,
+            elapsed_sec=dt,
+            stop_reason=(res.get("result") or {}).get("stopReason") if isinstance(res.get("result"), dict) else "",
+        )
 
     def _run_claude_turn(self, conv, cli_type, cwd, text):
         """Execute a native Claude Code turn using `claude -p --output-format stream-json --verbose`."""
@@ -2220,6 +2276,7 @@ class EngineManager:
         if not conv_before:
             return
         status = "error" if err_msg else ("idle" if conv_before["is_main"] else "done")
+        native_state = ""
         if (
             not err_msg
             and not conv_before["is_main"]
@@ -2239,6 +2296,21 @@ class EngineManager:
             status=status,
             unread=(next_item is None),
             last_summary=summary or conv_before.get("last_summary", ""),
+        )
+        record_event(
+            "turn.done",
+            level="error" if err_msg else "info",
+            source="backend",
+            conv_id=conv_id,
+            sid=conv_before.get("external_session_id") or "",
+            cli_type=conv_before.get("cli_type") or "",
+            prev_status=conv_before.get("status") or "",
+            status=status,
+            native_state=native_state,
+            elapsed_sec=elapsed,
+            cancel_reason=cancel_reason or "",
+            is_wakeup=bool(turn.get("is_wakeup")) if turn else False,
+            error=err_msg or "",
         )
         self.broadcast(
             {
