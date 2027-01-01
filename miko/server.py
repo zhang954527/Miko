@@ -3203,8 +3203,13 @@ class ClientLogsHandler(JsonHandler):
                 ev_name = str(item.get("event") or "ui.event")[:80]
                 lvl = str(item.get("level") or "info").lower()
                 conv_id = str(item.get("conv_id") or "")[:64]
-                detail = item.get("detail") if isinstance(item.get("detail"), dict) else {}
-                detail = {**detail, "ip": ip}
+                raw_detail = item.get("detail") if isinstance(item.get("detail"), dict) else {}
+                detail = {
+                    k: v
+                    for k, v in raw_detail.items()
+                    if k not in ("event", "level", "source", "conv_id", "sid")
+                }
+                detail["ip"] = ip
                 if lvl in ("warn", "error") and ua:
                     detail["ua"] = ua
                 record_event(ev_name, level=lvl, source="client", conv_id=conv_id, **detail)

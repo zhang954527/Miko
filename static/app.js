@@ -5213,17 +5213,22 @@
 
   // ===== STICKY-BOTTOM READING LOCK & FLOATING SCROLL-TO-BOTTOM BUTTON =====
   let _bgChatAnchor = null;
+  let _liveChatAnchor = null;
+  let _liveAnchorTimer = null;
   let _userScrolledSinceResume = false;
 
-  function captureChatReadingAnchor(streamEl = $('chat-stream')) {
+  function captureChatReadingAnchor(streamEl = $('chat-stream'), { bottomThreshold = 16 } = {}) {
     if (!streamEl || !state.activeConvId || state.activeConvId === DRAFT_CONV_ID) return null;
+    if (streamEl.clientHeight <= 0 || streamEl.scrollHeight <= 0) return null;
     const distFromBottom = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
-    const atBottom = distFromBottom <= 96 || Date.now() < (state.autoScrollUntil || 0);
+    const atBottom = distFromBottom <= bottomThreshold || Date.now() < (state.autoScrollUntil || 0);
     const anchor = {
       convId: state.activeConvId,
       atBottom,
       scrollTop: streamEl.scrollTop,
       distFromBottom,
+      clientHeight: streamEl.clientHeight,
+      scrollHeight: streamEl.scrollHeight,
       msgId: '',
       msgFp: '',
       msgOffsetTop: 0,
@@ -5356,7 +5361,7 @@
 
     // Snapshot user's exact reading anchor BEFORE rebuilding DOM so updates NEVER yank a reading user!
     const prevScrollTop = stream ? stream.scrollTop : 0;
-    const readingAnchor = stream ? captureChatReadingAnchor(stream) : null;
+    const readingAnchor = stream ? captureChatReadingAnchor(stream, { bottomThreshold: 84 }) : null;
     const wasNearBottom = Boolean(readingAnchor ? readingAnchor.atBottom : isChatStreamNearBottom(stream));
 
     if (state.loadingConv && state.activeMessages.length === 0 && !state.streamingBlocks) {
@@ -7344,8 +7349,7 @@
         { nextRecentDone: Array.isArray(res.recentDone) ? res.recentDone : undefined },
       );
       if (state.activeConvId === state.mainConvId) {
-        const stream = $('chat-stream');
-        syncDotWorkingStack(isChatStreamNearBottom(stream, 140), false);
+        syncDotWorkingStack(false, false);
       }
     } catch {
       // Ignore transient network errors; WS reconnect will push authoritative snapshot.
@@ -12745,8 +12749,7 @@
       renderSidebar();
       if (state.activePanel === 'fleet') renderFleetPanel();
       if (state.activeConvId === state.mainConvId) {
-        const stream = $('chat-stream');
-        syncDotWorkingStack(isChatStreamNearBottom(stream, 140), false);
+        syncDotWorkingStack(false, false);
       }
 
       // Silently catch up any missed messages in the active conversation (including recovering stalled streams!)
@@ -15483,28 +15486,55 @@
     const label = (btn.title || btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 48);
     logClientEvent('ui.click', { id, act, label });
   }, { capture: true, passive: true });
+  function snapshotAnchorForBackground() {
+    const stream = $('chat-stream');
+    const fresh = captureChatReadingAnchor(stream, { bottomThreshold: 14 });
+    // Prefer fresh capture if valid; fall back to last clean visible scroll anchor if iOS already collapsed viewport
+    if (fresh && fresh.clientHeight > 120) {
+      _bgChatAnchor = fresh;
+    } else if (_liveChatAnchor && _liveChatAnchor.convId === state.activeConvId) {
+      _bgChatAnchor = _liveChatAnchor;
+    }
+  }
+
   window.addEventListener('pagehide', () => {
-    _bgChatAnchor = captureChatReadingAnchor($('chat-stream'));
+    snapshotAnchorForBackground();
     flushClientLogs(true);
   });
 
   function restoreBgChatScrollOnResume() {
-    const anchor = _bgChatAnchor;
+    const anchor = _bgChatAnchor || (_liveChatAnchor && _liveChatAnchor.convId === state.activeConvId ? _liveChatAnchor : null);
     if (!anchor || anchor.convId !== state.activeConvId) return;
     _userScrolledSinceResume = false;
     const stream = $('chat-stream');
     if (anchor.atBottom) {
       state.autoScrollUntil = Math.max(state.autoScrollUntil || 0, Date.now() + 900);
+    } else {
+      // Explicitly clear any stale autoScrollUntil so resume resync NEVER jumps a mid-page reader to bottom!
+      state.autoScrollUntil = 0;
     }
     const apply = () => {
       if (_chatTouching || _userScrolledSinceResume) return;
-      if (!_bgChatAnchor || _bgChatAnchor.convId !== state.activeConvId) return;
-      restoreChatReadingAnchor(_bgChatAnchor, stream);
+      const cur = _bgChatAnchor || anchor;
+      if (!cur || cur.convId !== state.activeConvId) return;
+      restoreChatReadingAnchor(cur, stream);
     };
     requestAnimationFrame(apply);
     setTimeout(apply, 180);
+    setTimeout(apply, 420);
   }
 
+  $('chat-stream')?.addEventListener('scroll', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (_liveAnchorTimer) return;
+    _liveAnchorTimer = setTimeout(() => {
+      _liveAnchorTimer = null;
+      if (document.visibilityState === 'visible') {
+        const snap = captureChatReadingAnchor($('chat-stream'), { bottomThreshold: 14 });
+        if (snap) _liveChatAnchor = snap;
+      }
+    }, 100);
+  }, { passive: true });
   $('chat-stream')?.addEventListener('touchstart', () => {
     _userScrolledSinceResume = true;
   }, { passive: true });
@@ -15515,10 +15545,19 @@
   // Self-heal WebSocket (catches iPhone Duo / iOS zombie sockets), catch up missed events & restore viewport
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      _bgChatAnchor = captureChatReadingAnchor($('chat-stream'));
+      snapshotAnchorForBackground();
       flushClientLogs(true);
     } else if (document.visibilityState === 'visible' && wsLive.connectedOnce) {
-      logClientEvent('ui.page_visible', { ws_state: state.ws ? state.ws.readyState : -1 });
+      const st = $('chat-stream');
+      logClientEvent('ui.page_visible', {
+        ws_state: state.ws ? state.ws.readyState : -1,
+        anchor_at_bottom: Boolean(_bgChatAnchor?.atBottom),
+        anchor_dist: Math.round(_bgChatAnchor?.distFromBottom ?? -1),
+        anchor_top: Math.round(_bgChatAnchor?.scrollTop ?? -1),
+        cur_top: Math.round(st ? st.scrollTop : -1),
+        cur_ch: Math.round(st ? st.clientHeight : -1),
+        cur_sh: Math.round(st ? st.scrollHeight : -1),
+      });
       restoreBgChatScrollOnResume();
       probeWsAndResync();
       setTimeout(resetRootScrollIfIdle, 150);
